@@ -2,7 +2,16 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0B1A17">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Fondo Alex">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
 <meta name="robots" content="noindex,nofollow">
 <title>Fondo Alex · Tracker</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -74,7 +83,7 @@ table{width:100%;border-collapse:collapse;font-size:13px;min-width:760px}
 th{text-align:left;font-weight:500;color:var(--fg-3);font-size:11px;letter-spacing:.05em;text-transform:uppercase;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 td{padding:10px;border-bottom:1px solid var(--line);white-space:nowrap}
 tr:last-child td{border-bottom:none}
-tr.click{cursor:pointer} tr.click:hover td{background:rgba(255,255,255,.02)}
+tr.click{cursor:pointer} @media (hover:hover){tr.click:hover td{background:rgba(255,255,255,.02)}}
 th.r,td.r{text-align:right}
 .asset{display:flex;align-items:center;gap:10px}
 .tok{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:700;color:#0B1A17;flex:none;position:relative}
@@ -125,7 +134,7 @@ th.r,td.r{text-align:right}
 .drawer .close:focus-visible{outline:2px solid var(--accent)}
 .links{display:flex;flex-wrap:wrap;gap:8px}
 .links a{font-size:12.5px;text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:6px 10px;color:var(--fg-2)}
-.links a:hover{color:var(--fg);border-color:var(--line-2)}
+@media (hover:hover){.links a:hover{color:var(--fg);border-color:var(--line-2)}}
 .kv{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .kv>div{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .kv .k{font-size:11px;color:var(--fg-3);text-transform:uppercase;letter-spacing:.05em}
@@ -147,7 +156,7 @@ footer{color:var(--fg-3);font-size:12px;text-align:center;margin-top:8px}
 .btn:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
 .err{color:var(--down);font-size:13px;min-height:18px}
 .linkbtn{all:unset;cursor:pointer;color:var(--fg-3);font-size:12px}
-.linkbtn:hover{color:var(--fg)}
+@media (hover:hover){.linkbtn:hover{color:var(--fg)}}
 .linkbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
 .empty-note{color:var(--fg-3);font-size:13px;padding:24px 4px;text-align:center}
 .more{display:flex;justify-content:center;margin-top:12px}
@@ -165,7 +174,7 @@ details.warn ul{margin:8px 0 0;padding-left:18px;line-height:1.5}
 .tok.sm{width:18px;height:18px;font-size:7px}
 .leg{display:inline-flex;gap:6px;align-items:center}
 td a.ext{color:var(--fg-3);text-decoration:none;font-size:12px}
-td a.ext:hover{color:var(--fg)}
+@media (hover:hover){td a.ext:hover{color:var(--fg)}}
 .badge-auto{font-size:11px;color:var(--fg-3);margin-top:6px}
 .flowtag{font-size:10.5px;color:var(--fg-3);margin-left:6px}
 .alertbar{display:flex;gap:12px;align-items:flex-start;border-radius:10px;padding:11px 14px;font-size:13.5px;line-height:1.45}
@@ -185,7 +194,7 @@ td a.ext:hover{color:var(--fg)}
 @media (max-width:1000px){.riskgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .pb{display:grid;grid-template-columns:minmax(0,210px) minmax(0,1fr) 92px 66px;gap:12px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line);cursor:pointer;border-radius:6px}
 .pb:last-child{border-bottom:none}
-.pb:hover{background:rgba(255,255,255,.02)}
+@media (hover:hover){.pb:hover{background:rgba(255,255,255,.02)}}
 .pb:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .pbt{position:relative;height:10px;background:var(--bg);border-radius:5px}
 .pbt .mid{position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:var(--line-2)}
@@ -194,7 +203,7 @@ td a.ext:hover{color:var(--fg)}
 .chip2.open{color:var(--accent);border-color:rgba(197,232,154,.35)}
 .pctb{font-size:12px;font-weight:600;padding:2px 7px;border-radius:5px;white-space:nowrap}
 .pctb.up{background:rgba(59,203,107,.14)} .pctb.down{background:rgba(240,106,106,.14)} .pctb.muted{background:var(--panel-2)}
-.cell.click{cursor:pointer} .cell.click:hover,.cell.click:focus-visible{outline:1px solid var(--fg-3);outline-offset:-1px}
+.cell.click{cursor:pointer} .cell.click:focus-visible{outline:1px solid var(--fg-3);outline-offset:-1px} @media (hover:hover){.cell.click:hover{outline:1px solid var(--fg-3);outline-offset:-1px}}
 .brk{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px;align-items:center}
 .brk .sub{font-size:11.5px;color:var(--fg-3);margin-top:2px}
 .bigpnl{font-size:26px;font-family:var(--mono)}
@@ -202,6 +211,52 @@ td a.ext:hover{color:var(--fg)}
 .sumline b{font-family:var(--mono);font-weight:500}
 @media (max-width:640px){.pb{grid-template-columns:minmax(0,1fr) 84px 62px}.pb .pbt{display:none}}
 @media (max-width:480px){.kpi .val{font-size:19px}.kpi.hero .val{font-size:25px}.br{grid-template-columns:22px 90px 1fr 52px}.search{width:100%}}
+/* ---- iPad / tablets and touch screens ---- */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{-webkit-tap-highlight-color:transparent}
+button,a,.click,[data-tok],[data-day],[data-pnl]{touch-action:manipulation}
+.chart svg{touch-action:pan-y} /* drag a finger sideways over the chart to read values; vertical swipes still scroll */
+.drawer{overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-top:max(20px,env(safe-area-inset-top,0px));padding-bottom:max(32px,env(safe-area-inset-bottom,0px))}
+body.noscroll{overflow:hidden}
+.wrap{padding-top:max(18px,env(safe-area-inset-top,0px))}
+.gate input[type=password],.search{font-size:16px}
+/* wide tables: the first column (token / market / date) stays visible while scrolling sideways */
+.tw{-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+.tw table th:first-child,.tw table td:first-child{position:sticky;left:0;z-index:1;background:var(--panel)}
+.tw table td:first-child{box-shadow:6px 0 8px -8px rgba(0,0,0,.6)}
+/* bigger tap targets on touch screens (Apple recommends ~44 px) */
+@media (pointer:coarse){
+  nav.tabs button{padding:13px 16px}
+  .seg button{padding:9px 13px;font-size:13px}
+  .filters button{padding:8px 13px;font-size:13px}
+  .calnav button{padding:6px 14px;font-size:16px}
+  .drawer .close{padding:8px 12px;font-size:26px}
+  .links a{padding:10px 14px}
+  .more button{padding:11px 18px}
+  .linkbtn{padding:8px 4px}
+  td a.ext{display:inline-block;padding:8px 6px}
+  .mini .row{padding:12px 0}
+  .pb{padding:12px 4px}
+  .cell{min-height:54px}
+  .chip{padding:7px 11px}
+}
+/* tablet portrait (iPad 768–1024 wide) */
+@media (min-width:641px) and (max-width:1000px){
+  .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .kpi .val{font-size:20px}
+  .grid2e{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .riskgrid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .wallets{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .chart svg{height:300px}
+}
+/* tablet landscape / small laptops (1001–1280): keep 5 KPIs but give them room */
+@media (min-width:1001px) and (max-width:1280px){
+  .kpi{padding:12px 13px}
+  .kpi .val{font-size:20px}
+  .kpi.hero .val{font-size:24px}
+  .grid2{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
+}
 </style>
 </head>
 <body>
@@ -445,7 +500,8 @@ function draw(){
 }
 const segs=(id,fn)=>document.getElementById(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;document.querySelectorAll(`#${id} button`).forEach(x=>x.setAttribute('aria-pressed',x===b));fn(b);draw()});
 segs('range',b=>rangeD=+b.dataset.d); segs('metric',b=>metric=b.dataset.m);
-addEventListener('resize',()=>{if(D&&!document.querySelector('[data-view=resumen]').hidden) draw()});
+let rz; const redraw=()=>{clearTimeout(rz); rz=setTimeout(()=>{if(D&&!document.querySelector('[data-view=resumen]').hidden) draw()},120)};
+addEventListener('resize',redraw); addEventListener('orientationchange',redraw);
 
 // ---------- tokens
 const bfEl=document.getElementById('blockFilter');
@@ -636,7 +692,7 @@ function openDay(d){
   ${Math.abs(b.otros)>=0.5?`<div class="brk"><span class="asset">${tokLogo('·')}<span><div>Puentes y comisiones</div><div class="sub">costo de mover fondos entre redes</div></span></span><span class="num ${cls(b.otros)}">${sgn(b.otros,2)}</span></div>`:''}
   <div class="hint" style="margin-top:8px">Tokens: cambio de valor de lo que se tenía más el resultado de lo que se compró o vendió ese día. Perps: cierres, funding y el cambio de las posiciones abiertas.</div></div>
   <div><div class="subh" style="margin-top:4px">Movimientos del día</div>${mv.length?mv.slice(0,40).map(x=>`<div class="brk"><span class="muted num">${dt(x.t,{hour:'2-digit',minute:'2-digit'})}</span><span style="flex:1;min-width:0">${esc(x.label)} <span class="muted">${esc(x.kind==='perp'?`${x.coin} @ ${fmt(x.px,pd(x.px))}`:[...x.outs.map(([s,n])=>'−'+fmt(n,qd(n))+' '+s),...x.ins.map(([s,n])=>'+'+fmt(n,qd(n))+' '+s)].join(' · '))}</span></span><span class="num ${cls(x.pnl)}">${x.pnl?sgn(x.pnl,2):''}${x.url?` <a class="ext" style="color:var(--fg-3);text-decoration:none" href="${safeUrl(x.url)}" target="_blank" rel="noopener">↗</a>`:''}</span></div>`).join(''):'<div class="muted" style="font-size:13px">Sin movimientos: el resultado es solo por cambio de precios.</div>'}</div>`;
-  drawer.hidden=false; scrim.hidden=false; document.getElementById('dClose').focus();
+  drawer.hidden=false; scrim.hidden=false; document.body.classList.add('noscroll'); document.getElementById('dClose').focus();
   document.getElementById('dClose').onclick=closeTok;
 }
 document.getElementById('cal').addEventListener('click',e=>{const c=e.target.closest('[data-day]'); if(c) openDay(c.dataset.day)});
@@ -657,10 +713,10 @@ function openTok(sym){
   <div class="links">${link(t.web,'Sitio web')}${link(t.x,'X')}${link(t.chart,'Gráfico')}${link(t.expl,'Explorador')}</div>
   ${t.closed?'':`<div><div class="subh" style="margin-top:4px">Tenencia por red</div>`}${t.per.map(p=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><span class="asset" style="gap:8px">${chainBadge(p.net)} ${esc(p.net)}${p.note?` <span class="muted" style="font-size:11px">${esc(p.note)}</span>`:''}</span><span class="num">${fmt(p.qty,qd(p.qty))} · ${usd(p.val)}</span></div>`).join('')}${t.closed?'':'</div>'}
   <div><div class="subh" style="margin-top:4px">Movimientos</div>${mv.length?mv.map(x=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px"><span class="muted num">${dshort(x.t)}</span><span>${esc(x.label)}${x.url?` <a class="ext" style="color:var(--fg-3);text-decoration:none" href="${safeUrl(x.url)}" target="_blank" rel="noopener">↗</a>`:''}</span><span class="num ${x.ins.some(([s])=>s===sym)?'up':'down'}">${x.ins.some(([s])=>s===sym)?'+':'−'}${x.ins.concat(x.outs).filter(([s])=>s===sym).map(([,n])=>fmt(n,qd(n))).join('')}</span></div>`).join(''):'<div class="muted" style="font-size:13px">Sin movimientos registrados.</div>'}</div>`;
-  drawer.hidden=false; scrim.hidden=false; document.getElementById('dClose').focus();
+  drawer.hidden=false; scrim.hidden=false; document.body.classList.add('noscroll'); document.getElementById('dClose').focus();
   document.getElementById('dClose').onclick=closeTok;
 }
-function closeTok(){if(drawer.hidden) return; drawer.hidden=true;scrim.hidden=true; if(lastFocus) lastFocus.focus();}
+function closeTok(){if(drawer.hidden) return; drawer.hidden=true;scrim.hidden=true; document.body.classList.remove('noscroll'); if(lastFocus) lastFocus.focus();}
 scrim.onclick=closeTok;
 addEventListener('keydown',e=>{if(e.key==='Escape')closeTok(); if((e.key==='Enter'||e.key===' ')&&e.target.dataset?.tok){e.preventDefault();openTok(e.target.dataset.tok)}});
 document.addEventListener('click',e=>{const r=e.target.closest('[data-tok]'); if(r) openTok(r.dataset.tok)});

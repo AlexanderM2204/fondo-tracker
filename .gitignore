@@ -12,3 +12,4 @@ run/
 # datos generados en cada corrida: la página se publica desde el workflow y el estado vive en la rama "estado"
 docs/data.json
 state.enc.json
+!docs/*.png
