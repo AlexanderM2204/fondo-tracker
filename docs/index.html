@@ -192,6 +192,16 @@ td a.ext{color:var(--fg-3);text-decoration:none;font-size:12px}
 .legend2 i{width:14px;height:3px;border-radius:2px;display:inline-block}
 .riskgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
 @media (max-width:1000px){.riskgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.progress{height:12px;background:var(--bg);border-radius:6px;overflow:hidden;margin:10px 0 6px}
+.progress span{display:block;height:100%;background:var(--accent);border-radius:6px}
+.captiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:14px}
+@media (max-width:800px){.captiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.step{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:12px;align-items:start;padding:10px 0;border-bottom:1px solid var(--line)}
+.step:last-child{border-bottom:none}
+.step .dotc{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:#0B1A17}
+.step .what{font-size:13.5px;line-height:1.45}
+.step .sub{font-size:11.5px;color:var(--fg-3);margin-top:2px}
+.step .amt{text-align:right;font-size:12.5px;white-space:nowrap}
 .pb{display:grid;grid-template-columns:minmax(0,210px) minmax(0,1fr) 92px 66px;gap:12px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line);cursor:pointer;border-radius:6px}
 .pb:last-child{border-bottom:none}
 @media (hover:hover){.pb:hover{background:rgba(255,255,255,.02)}}
@@ -284,6 +294,7 @@ body.noscroll{overflow:hidden}
     <button role="tab" data-tab="tokens" aria-selected="false">Tokens</button>
     <button role="tab" data-tab="perps" aria-selected="false">Perps</button>
     <button role="tab" data-tab="historial" aria-selected="false">Historial</button>
+    <button role="tab" data-tab="capital" aria-selected="false">Capital</button>
     <button role="tab" data-tab="redes" aria-selected="false">Redes y wallets</button>
   </nav>
 
@@ -346,6 +357,14 @@ body.noscroll{overflow:hidden}
     </div>
   </section>
 
+  <!-- CAPITAL -->
+  <section data-view="capital" hidden style="display:flex;flex-direction:column;gap:16px">
+    <div class="panel"><div class="ph"><h2>Capital del fondo</h2><span class="hint" id="capHint"></span></div><div id="capTop"></div></div>
+    <div class="panel"><div class="ph"><h2>Tramos</h2><span class="hint">lo que puso cada tramo y cuánto llegó a las wallets</span></div><div class="tw"><table id="capTramos"></table></div>
+      <div class="hint" style="margin-top:10px">Cómo entra el capital: la financiera pasa los dólares a USDT (cobra una comisión) y los envía a la wallet de Tron del fondo. Una parte chica va a BloFin para comprar el gas de cada red. Desde Tron, el capital se reparte a las demás redes con puentes (Relay y el puente de Hyperliquid). Los aportes se cuentan en bruto: la comisión es un costo del fondo y se ve en el PnL.</div></div>
+    <div class="panel"><div class="ph"><h2>Recorrido del dinero</h2><span class="hint">cada paso, con su costo y su transacción</span></div><div id="capRuta"></div></div>
+  </section>
+
   <!-- REDES -->
   <section data-view="redes" hidden style="display:flex;flex-direction:column;gap:16px">
     <div class="panel"><div class="ph"><h2>Por red</h2><span class="hint">valor y tokens en cada blockchain</span></div><div class="tw"><table id="netsTable"></table></div></div>
@@ -372,10 +391,10 @@ const dshort=t=>dt(t,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-dig
 const cls=n=>n>0?'up':n<0?'down':'muted';
 const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}},del(k){try{localStorage.removeItem(k)}catch{}}};
 
-const CHAINS={Solana:{c:'#9B7BFF',i:'S'},Hyperliquid:{c:'#97FCE4',i:'H'},'Robinhood Chain':{c:'#CCFF00',i:'R'},Base:{c:'#5B8CFF',i:'B'},Ethereum:{c:'#A9B4D6',i:'E'},Arbitrum:{c:'#5FB3F5',i:'A'},BSC:{c:'#F3BA2F',i:'B'},Elysium:{c:'#F2C8FF',i:'E'},HyperEVM:{c:'#5FE3C8',i:'H'}};
+const CHAINS={Tron:{c:'#FF4D5E',i:'T'},Solana:{c:'#9B7BFF',i:'S'},Hyperliquid:{c:'#97FCE4',i:'H'},'Robinhood Chain':{c:'#CCFF00',i:'R'},Base:{c:'#5B8CFF',i:'B'},Ethereum:{c:'#A9B4D6',i:'E'},Arbitrum:{c:'#5FB3F5',i:'A'},BSC:{c:'#F3BA2F',i:'B'},Elysium:{c:'#F2C8FF',i:'E'},HyperEVM:{c:'#5FE3C8',i:'H'}};
 const chainBadge=(n,big)=>`<span class="chainb" style="background:${CHAINS[n]?.c||'#888'}${big?';width:22px;height:22px;font-size:10px;border:none':''}" title="${esc(n)}">${CHAINS[n]?.i||'?'}</span>`;
 const BLOCKS=[{id:'stocks',name:'Acciones tokenizadas',c:'var(--s1)'},{id:'crypto',name:'Cripto on-chain',c:'var(--s2)'},{id:'perps',name:'Perps (cuenta)',c:'var(--s3)'},{id:'cash',name:'Reserva (stables)',c:'var(--s4)'}];
-const WNAME={hl:'Wallet Hyperliquid',evm:'Wallet EVM',sol:'Wallet Solana'};
+const WNAME={hl:'Wallet Hyperliquid',evm:'Wallet EVM',sol:'Wallet Solana',tron:'Wallet Tron · entrada de capital'};
 
 // ---------- decrypt
 const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
@@ -418,7 +437,7 @@ function render(){
   document.getElementById('freshDot').style.background=mins<120?'var(--up)':'var(--s4)';
   document.getElementById('netsChip').textContent=`${D.wallets.length} wallets · ${D.nets.length} redes`;
   (D.positions||[]).forEach(p=>{if(p.logo&&!LOGO[p.g]) LOGO[p.g]=p.logo});
-  renderAlerts(); renderKpis(); renderStory(); renderRisk(); renderAlloc(); renderPnl(); renderTop(); renderCal(); draw(); renderTokens(); renderPos(); renderPerps(); renderTx(); renderNets();
+  renderAlerts(); renderKpis(); renderStory(); renderRisk(); renderAlloc(); renderPnl(); renderTop(); renderCal(); draw(); renderTokens(); renderPos(); renderPerps(); renderTx(); renderNets(); renderCapital();
   const wb=document.getElementById('warnBox'); wb.hidden=!D.warnings?.length;
   document.getElementById('warnList').innerHTML=(D.warnings||[]).map(w=>`<li>${esc(w)}</li>`).join('');
 }
@@ -430,7 +449,7 @@ function renderKpis(){
     {lbl:'PnL total',val:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span>`,sub:(D.aportes>0?`${sgn(D.pnl/D.aportes*100,1,'%')} sobre aportes · `:'')+(D.pnlSplit?`tokens <span class="${cls(D.pnlSplit.tokens)}">${sgn(D.pnlSplit.tokens)}</span> · perps <span class="${cls(D.pnlSplit.perps)}">${sgn(D.pnlSplit.perps)}</span>`:'')},
     {lbl:'Rendimiento',val:D.perf?`<span class="${cls(D.perf.twr)}">${sgn(D.perf.twr,2,'%')}</span>`:'—',sub:D.perf?`desde el inicio · BTC ${sgn(D.perf.bench.BTC,1,'%')} · HYPE ${sgn(D.perf.bench.HYPE,1,'%')}`:''},
     {lbl:'PnL perps',val:`<span class="${cls(perpPnl)}">${sgn(perpPnl)}</span>`,sub:`${sgn(ps.realized)} realizado · ${sgn(ps.unreal)} abierto`},
-    {lbl:'Aportes netos',val:usd(D.aportes),sub:'Entradas menos retiros'},
+    {lbl:'Capital aportado',val:usd(D.aportes),sub:D.capital?`${D.capital.tramos.filter(t=>t.estado==='recibido').length} de ${D.capital.tramos.length} tramos${D.capital.objetivo?` · objetivo ${usd(D.capital.objetivo)}`:''}`:'Entradas menos retiros'},
   ];
   document.getElementById('kpis').innerHTML=k.map(x=>`<div class="kpi ${x.cls||''}"><div class="lbl">${x.lbl}</div><div class="val num">${x.val}</div><div class="sub num">${x.sub}</div></div>`).join('');
 }
@@ -640,11 +659,35 @@ function renderStory(){
    `<p>${open.length?`Perps abiertos: ${open.join('; ')}. `:'No hay perps abiertos. '}${spotOpen?`${spotOpen} posiciones spot abiertas. `:''}${R?`El ${fmt(R.cashPct,0)}% del fondo está en stablecoins.`:''}</p>`;
 }
 
+// ---------- capital: tranches, entry costs and the route of the money
+function renderCapital(){
+  const C=D.capital, tab=document.querySelector('#tabs [data-tab="capital"]');
+  tab.hidden=!C; if(!C) return;
+  const T=C.tramos, rec=T.filter(t=>t.estado==='recibido');
+  const bruto=rec.reduce((a,t)=>a+t.bruto,0), fee=rec.reduce((a,t)=>a+t.comision,0), stayed=rec.reduce((a,t)=>a+t.enBlofin,0), pend=T.filter(t=>t.estado!=='recibido').reduce((a,t)=>a+t.bruto,0);
+  const bridges=(C.ruta||[]).filter(r=>r.kind==='puente').reduce((a,r)=>a+r.cost,0);
+  const obj=C.objetivo||bruto+pend;
+  document.getElementById('capHint').textContent=`${rec.length} de ${T.length} tramos recibidos`;
+  document.getElementById('capTop').innerHTML=`<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:13px"><span><b class="num" style="font-size:22px">${usd(bruto)}</b> <span class="muted">recibidos de ${usd(obj)}</span></span><span class="muted">${pend?`en camino: ${usd(pend)}`:''}</span></div>
+   <div class="progress" role="img" aria-label="${fmt(bruto/obj*100,0)}% del capital"><span style="width:${Math.min(100,bruto/obj*100)}%"></span></div><div class="muted" style="font-size:12px">${fmt(bruto/obj*100,1)}% del capital comprometido</div>
+   <div class="captiles">${[['Capital aportado (bruto)',usd(bruto),'lo que pusieron los inversores'],['Comisiones de la financiera',`<span class="down">${sgn(-fee)}</span>`,'por pasar los dólares a cripto'],['Quedó en BloFin',`<span class="${cls(-stayed)}">${sgn(-stayed)}</span>`,'comisiones de retiro y saldo en el exchange'],['Costo de puentes',`<span class="${cls(bridges)}">${sgn(bridges)}</span>`,'mover el capital entre redes']].map(([l,v,s2])=>`<div class="stat"><div class="lbl">${l}</div><div class="val num">${v}</div><div class="muted" style="font-size:11.5px;margin-top:3px">${s2}</div></div>`).join('')}</div>`;
+  document.getElementById('capTramos').innerHTML=`<tr><th>Tramo</th><th>Fecha</th><th class="r">Bruto</th><th class="r">Comisión</th><th class="r">Neto</th><th class="r">Llegó a Tron</th><th class="r">Gas vía BloFin</th><th class="r">Quedó en BloFin</th><th>Estado</th></tr>`+
+   T.map(t=>`<tr><td><b>${esc(t.nombre)}</b>${t.nota?`<div class="muted" style="font-size:11px">${esc(t.nota)}</div>`:''}</td><td class="num muted">${t.fecha?dt(t.fecha,{day:'2-digit',month:'2-digit',year:'2-digit'}):'—'}</td><td class="r num">${usd(t.bruto)}</td><td class="r num down">${sgn(-t.comision)} <span class="muted">(${fmt(t.pct,2)}%)</span></td><td class="r num">${usd(t.neto,2)}</td><td class="r num">${t.estado==='recibido'?usd(t.llegoTron,2):'—'}${t.entradas?.length?t.entradas.map(e=>`<a class="ext" href="https://tronscan.org/#/transaction/${esc(e.tx)}" target="_blank" rel="noopener" title="${usd(e.usd,2)}"> ↗</a>`).join(''):''}</td><td class="r num">${t.estado==='recibido'?usd(t.viaBlofin,2):'—'}</td><td class="r num ${cls(-t.enBlofin)}">${t.estado==='recibido'?sgn(-t.enBlofin,2):'—'}</td><td><span class="chip2 ${t.estado==='recibido'?'open':''}">${t.estado==='recibido'?'Recibido':'Pendiente'}</span></td></tr>`).join('');
+  const lnk=(u)=>u&&safeUrl(u)?` <a class="ext" href="${safeUrl(u)}" target="_blank" rel="noopener">↗</a>`:'';
+  const legs2=l=>l.map(([s2,n])=>`${fmt(n,qd(n))} ${esc(s2)}`).join(' + ');
+  document.getElementById('capRuta').innerHTML=(C.ruta||[]).map(r=>{
+    if(r.kind==='financiera') return `<div class="step"><span class="dotc" style="background:var(--accent)">$</span><div><div class="what"><b>Entrada de capital</b>${r.tramo?` · ${esc(T[r.tramo-1]?.nombre||'')}`:''}: la financiera envía ${legs2(r.legs)} a la wallet de ${esc(r.to)}${lnk(r.tx)}</div><div class="sub">${dt(r.t,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div></div><span class="amt num up">${usd(r.usd,2)}</span></div>`;
+    if(r.kind==='blofin') return `<div class="step"><span class="dotc" style="background:#F2D27A">B</span><div><div class="what"><b>Gas desde BloFin</b> a ${esc(r.to)}: ${legs2(r.legs)}${lnk(r.tx)}</div><div class="sub">${dt(r.t,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div></div><span class="amt num">${usd(r.usd,2)}</span></div>`;
+    return `<div class="step"><span class="dotc" style="background:${CHAINS[r.to]?.c||'#6FA88A'}">${CHAINS[r.to]?.i||'→'}</span><div><div class="what"><b>${esc(r.from)} → ${esc(r.to)}</b>: ${legs2(r.outLegs)} → ${legs2(r.inLegs)}${lnk(r.txOut)}${r.txIn&&r.txIn!==r.txOut?lnk(r.txIn):''}</div><div class="sub">${dt(r.t,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})} · ${Math.round(((r.tIn||r.t)-r.t)/60000)} min</div></div><span class="amt num">${usd(r.usdIn,2)}<div class="${cls(r.cost)}" style="font-size:11.5px">${Math.abs(r.cost)>=0.01?sgn(r.cost,2):'sin costo'}</div></span></div>`;
+  }).join('')||'<div class="empty-note">Sin movimientos de capital registrados.</div>';
+}
+
 // ---------- PnL by asset (Octav / CoinStats style)
 function renderPnl(){
   const el=document.getElementById('pnlBars'); if(!D.positions){el.innerHTML='';return}
   const rows=D.positions.filter(p=>Math.abs(p.total)>=1).map(p=>({key:p.g,name:p.name,sym:p.g,total:p.total,pct:p.pct,status:p.status}));
   rows.push({key:'__perps',name:'Perps',sym:'PERPS',total:D.pnlSplit.perps,pct:null,sub:`Hyperliquid y trade[XYZ] · ${D.perpStats.closedCount} cerradas`});
+  if(Math.abs(D.pnlSplit.ingreso||0)>=1) rows.push({key:'__ingreso',name:'Comisiones de ingreso',sym:'—',total:D.pnlSplit.ingreso,pct:null,sub:'financiera y BloFin, al entrar cada tramo'});
   if(Math.abs(D.pnlSplit.otros)>=1) rows.push({key:'__otros',name:'Puentes y comisiones',sym:'—',total:D.pnlSplit.otros,pct:null,sub:'costo de mover fondos entre redes'});
   rows.sort((a,b)=>b.total-a.total);
   const max=Math.max(1,...rows.map(r=>Math.abs(r.total)));
@@ -653,7 +696,7 @@ function renderPnl(){
     <div class="pbt"><span class="mid"></span><span class="b" style="${r.total>=0?`left:50%;width:${w}%;background:var(--up)`:`right:50%;width:${w}%;background:var(--down)`}"></span></div>
     <span class="num r ${cls(r.total)}" style="text-align:right">${sgn(r.total)}</span><span style="text-align:right">${r.pct!=null?`<span class="pctb ${cls(r.pct)}">${sgn(r.pct,1,'%')}</span>`:''}</span></div>`}).join('');
 }
-document.getElementById('pnlBars').addEventListener('click',e=>{const r=e.target.closest('[data-pnl]'); if(!r) return; const k=r.dataset.pnl; if(k==='__perps') go('perps'); else if(k!=='__otros') openTok(k);});
+document.getElementById('pnlBars').addEventListener('click',e=>{const r=e.target.closest('[data-pnl]'); if(!r) return; const k=r.dataset.pnl; if(k==='__perps') go('perps'); else if(k==='__ingreso') go('capital'); else if(k!=='__otros') openTok(k);});
 document.getElementById('pnlBars').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.pnl){const k=e.target.dataset.pnl; if(k==='__perps') go('perps'); else if(k!=='__otros') openTok(k);}});
 
 // ---------- spot positions (Jupiter / pump.fun style)
@@ -689,6 +732,7 @@ function openDay(d){
   <div><div class="subh" style="margin-top:0">De dónde salió</div>
   <div class="brk"><span class="asset">${tokLogo('PERPS',{logo:'https://app.hyperliquid.xyz/coins/HYPE.svg'})}<span><div>Perps</div><div class="sub">realizado ${sgn(b.perps.realized,2)} · funding ${sgn(b.perps.funding,2)} · no realizado ${sgn(b.perps.unrealized,2)}</div></span></span><span class="num ${cls(b.perps.total)}">${sgn(b.perps.total,2)}</span></div>
   ${toks.map(([g,v])=>{const p=(D.positions||[]).find(x=>x.g===g); return `<div class="brk" data-tok="${esc(g)}" style="cursor:pointer"><span class="asset">${tokLogo(g)}<span><div>${esc(g)}</div><div class="sub">${esc(p?.name||'')}</div></span></span><span class="num ${cls(v)}">${sgn(v,2)}</span></div>`}).join('')}
+  ${Math.abs(b.ingreso||0)>=0.5?`<div class="brk"><span class="asset">${tokLogo('$')}<span><div>Comisiones de ingreso</div><div class="sub">comisión de la financiera y lo que quedó en BloFin</div></span></span><span class="num ${cls(b.ingreso)}">${sgn(b.ingreso,2)}</span></div>`:''}
   ${Math.abs(b.otros)>=0.5?`<div class="brk"><span class="asset">${tokLogo('·')}<span><div>Puentes y comisiones</div><div class="sub">costo de mover fondos entre redes</div></span></span><span class="num ${cls(b.otros)}">${sgn(b.otros,2)}</span></div>`:''}
   <div class="hint" style="margin-top:8px">Tokens: cambio de valor de lo que se tenía más el resultado de lo que se compró o vendió ese día. Perps: cierres, funding y el cambio de las posiciones abiertas.</div></div>
   <div><div class="subh" style="margin-top:4px">Movimientos del día</div>${mv.length?mv.slice(0,40).map(x=>`<div class="brk"><span class="muted num">${dt(x.t,{hour:'2-digit',minute:'2-digit'})}</span><span style="flex:1;min-width:0">${esc(x.label)} <span class="muted">${esc(x.kind==='perp'?`${x.coin} @ ${fmt(x.px,pd(x.px))}`:[...x.outs.map(([s,n])=>'−'+fmt(n,qd(n))+' '+s),...x.ins.map(([s,n])=>'+'+fmt(n,qd(n))+' '+s)].join(' · '))}</span></span><span class="num ${cls(x.pnl)}">${x.pnl?sgn(x.pnl,2):''}${x.url?` <a class="ext" style="color:var(--fg-3);text-decoration:none" href="${safeUrl(x.url)}" target="_blank" rel="noopener">↗</a>`:''}</span></div>`).join(''):'<div class="muted" style="font-size:13px">Sin movimientos: el resultado es solo por cambio de precios.</div>'}</div>`;

@@ -13,3 +13,5 @@ run/
 docs/data.json
 state.enc.json
 !docs/*.png
+# configuración privada del capital (en GitHub va como secret CAPITAL_JSON)
+collector/capital.local.json

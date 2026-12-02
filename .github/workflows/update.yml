@@ -33,6 +33,7 @@ jobs:
         env:
           TRACKER_PASSWORD: ${{ secrets.TRACKER_PASSWORD }}
           WALLETS_JSON: ${{ secrets.WALLETS_JSON }}
+          CAPITAL_JSON: ${{ secrets.CAPITAL_JSON }}
           HISTORY_START: ${{ vars.HISTORY_START }}
           RUN_BUDGET_MIN: '7'
       - name: Guardar el estado (rama estado, un solo commit)

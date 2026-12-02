@@ -32,6 +32,7 @@ export function legValues(e) {
 function isMove(e) {
   if (e.type !== 'in' && e.type !== 'out') return false;
   if (!e.internal) return false;
+  if (e.capital) return false; // capital entering the fund (tranche, gas from BloFin): an acquisition at market value
   const p = e.pairOut || e.pairIn;
   if (!p) return true; // internal without visible counterpart (e.g. Hyperliquid → HyperEVM system transfer)
   const mine = grp((e.ins[0] || e.outs[0])?.[0]), theirs = grp((p.ins[0] || p.outs[0])?.[0]);
@@ -83,7 +84,7 @@ export function tokenPositions(events, holdingsNow) {
 // ---------------------------------------------------------------- daily attribution
 const dayEnd = (d) => Date.parse(d + 'T03:00:00Z') + 864e5; // end of a Buenos Aires day (UTC-3)
 
-export function dailyBreakdown({ events, holdings, day0, now, perpFills, funding, perpMarks, openPerps, pnlTotal }) {
+export function dailyBreakdown({ events, holdings, day0, now, perpFills, funding, perpMarks, openPerps, pnlTotal, entryCosts = {} }) {
   const days = [];
   for (let d = dayKey(day0); ; d = new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10)) { days.push(d); if (d >= dayKey(now)) break; }
   const ends = days.map((d, i) => (i === days.length - 1 ? now : dayEnd(d)));
@@ -168,12 +169,13 @@ export function dailyBreakdown({ events, holdings, day0, now, perpFills, funding
     const perps = { realized: realizedBy[d] || 0, funding: fundingBy[d] || 0, unrealized: unreal[i] - (i ? unreal[i - 1] : 0) };
     perps.total = perps.realized + perps.funding + perps.unrealized;
     let otros = bridgeBy[d] || 0;
-    const total = perps.total + tok + otros;
+    const ingreso = entryCosts[d] || 0; // on-ramp fee of a tranche and what stayed in BloFin
+    const total = perps.total + tok + otros + ingreso;
     acc += total;
     // the last day absorbs the small remainder (gas paid in stablecoins, rounding) so the days add up to the total PnL
     if (i === days.length - 1 && pnlTotal != null) { otros += pnlTotal - acc; }
     const byMarket = Object.fromEntries(Object.entries(coinBy[d] || {}).filter(([, v]) => Math.abs(v) >= 0.5).map(([c, v]) => [c, r2(v)]));
-    out[d] = { total: r2(perps.total + tok + otros), perps: { realized: r2(perps.realized), funding: r2(perps.funding), unrealized: r2(perps.unrealized), total: r2(perps.total), byMarket }, tokens, otros: r2(otros) };
+    out[d] = { total: r2(perps.total + tok + otros + ingreso), ingreso: r2(ingreso), perps: { realized: r2(perps.realized), funding: r2(perps.funding), unrealized: r2(perps.unrealized), total: r2(perps.total), byMarket }, tokens, otros: r2(otros) };
   });
   return out;
 }

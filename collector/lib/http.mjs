@@ -19,6 +19,7 @@ const SPACING = {
   'arb1.arbitrum.io': 150,
   'mainnet.base.org': 250,
   'api.hyperliquid.xyz': 120,
+  'api.trongrid.io': 1200,
 };
 const last = {};
 async function throttle(url) {

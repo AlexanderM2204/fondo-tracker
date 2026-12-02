@@ -8,6 +8,7 @@ import { TOK, PX, HL, reg, loadHyperliquidMarkets, hlPerpPx, hlSpotPx, useHistor
 import { hyperliquidWallet, closedPositions, hlTokenKey } from './lib/hyperliquid.mjs';
 import { CHAINS, EXPLORERS, evmBalances, evmHistory } from './lib/evm.mjs';
 import { solanaWallet, solKey, SOL_MINT } from './lib/solana.mjs';
+import { tronWallet } from './lib/tron.mjs';
 import { groupMeta, MANUAL_TOKENS } from './lib/meta.mjs';
 import { tokenPositions, dailyBreakdown } from './lib/pnl.mjs';
 import { hlPost } from './lib/tokens.mjs';
@@ -18,6 +19,13 @@ const OUT_DIR = process.env.OUT_DIR || 'docs';
 const STATE_FILE = process.env.STATE_FILE || 'state.enc.json';
 if (!PASSWORD || !WALLETS.length) { console.error('Faltan TRACKER_PASSWORD o WALLETS_JSON'); process.exit(1); }
 const T0 = Date.now();
+const CAPITAL = (() => {
+  try {
+    if (process.env.CAPITAL_JSON) return JSON.parse(process.env.CAPITAL_JSON);
+    const f = new URL('./capital.local.json', import.meta.url);
+    return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null;
+  } catch (e) { console.error('CAPITAL_JSON inválido'); return null; }
+})();
 const AJUSTES = fs.existsSync(new URL('./ajustes.json', import.meta.url)) ? JSON.parse(fs.readFileSync(new URL('./ajustes.json', import.meta.url), 'utf8')) : {};
 
 // ------------------------------------------------------------------ state
@@ -28,7 +36,7 @@ if (fs.existsSync(STATE_FILE)) {
 }
 if (state.v !== 2) state = { v: 2 };
 state.startMs ||= Date.parse(process.env.HISTORY_START || AJUSTES.inicio || '2026-11-01T00:00:00Z');
-state.hourly ||= []; state.hl ||= {}; state.evm ||= {}; state.sol ||= {}; state.meta ||= {}; state.px ||= {}; state.solMeta ||= {};
+state.hourly ||= []; state.hl ||= {}; state.evm ||= {}; state.sol ||= {}; state.tron ||= {}; state.meta ||= {}; state.px ||= {}; state.solMeta ||= {};
 useHistoryCache(state.px);
 
 const fundAddrs = new Set(WALLETS.map((w) => w.address.toLowerCase()));
@@ -65,6 +73,14 @@ for (const c of CHAINS) {
     chainSources[c.net] = { source: h.source, complete: h.complete };
     log(`${c.net}: ${rows.length} saldos, ${h.events.length} movimientos (${h.source})`);
   } catch (e) { warn(`${c.net}: ${e.message}`); chainSources[c.net] = { source: 'error', complete: false }; }
+}
+
+for (const w of WALLETS.filter((x) => x.type === 'tron')) {
+  try {
+    const r = await timed(`Tron · wallet ${w.id}`, () => tronWallet(w, (state.tron[w.id] ||= {})));
+    holdings.push(...r.holdings); events.push(...r.events);
+    chainSources.Tron = { source: 'trongrid', complete: true };
+  } catch (e) { warn(`Tron ${w.label}: ${e.message}`); }
 }
 
 for (const w of WALLETS.filter((x) => x.type === 'solana')) {
@@ -186,6 +202,19 @@ for (const e of events) {
   if (adj === 'aporte' || adj === 'retiro') { e.internal = false; e.forced = true; }
   if (adj === 'ignorar') e.ignored = true;
 }
+// Capital entry: what arrives from the financiera is a tranche (counted at its gross amount, the on-ramp fee
+// is a cost); what arrives from BloFin (the fund's exchange account, used for gas) is part of the same tranche.
+if (CAPITAL) {
+  const set = (l) => new Set((l || []).map((a) => String(a).toLowerCase()));
+  const fin = set(CAPITAL.fuentes?.financiera), blo = set(CAPITAL.fuentes?.blofin);
+  for (const e of events) {
+    if (e.type !== 'in' || e.ignored) continue;
+    const cp = String(e.cp || '').toLowerCase();
+    if (fin.has(cp)) Object.assign(e, { capital: 'financiera', internal: true, label: 'Entrada de capital' });
+    else if (blo.has(cp)) Object.assign(e, { capital: 'blofin', internal: true, label: 'Desde BloFin' });
+    else if (CAPITAL.fuentes?.gasInicialDesdeBlofin && e.initial && e.ins.every(([k]) => TOK[k]?.native)) Object.assign(e, { capital: 'blofin', internal: true, label: 'Gas desde BloFin' });
+  }
+}
 // Pair moves between the fund's own wallets and venues (bridges): an exit and an entry of similar value
 // within 48 h are internal. Unmatched entries/exits are contributions/withdrawals.
 {
@@ -202,9 +231,37 @@ for (const e of events) {
     if (best) { best.o.matched = i.matched = true; best.o.internal = i.internal = true; i.pair = best.o.net; best.o.pair = i.net; i.pairOut = best.o; best.o.pairIn = i; }
   }
 }
-const flows = events.filter((e) => (e.type === 'in' || e.type === 'out') && !e.internal && !e.income && !e.ignored && e.usd >= 1)
+const tranches = [];
+const entryCosts = {}; // day -> on-ramp fees and what stayed in BloFin
+if (CAPITAL?.tramos?.length) {
+  const fin = events.filter((e) => e.capital === 'financiera').sort((a, b) => a.t - b.t);
+  const blo = events.filter((e) => e.capital === 'blofin').sort((a, b) => a.t - b.t);
+  let fi = 0, lastEnd = 0;
+  CAPITAL.tramos.forEach((tr, i) => {
+    const pct = +tr.comision_pct || 0, gross = +tr.bruto, fee = gross * pct / 100, net = gross - fee;
+    const start = tr.fecha ? Date.parse(tr.fecha + 'T00:00:00-03:00') - 2 * 864e5 : lastEnd;
+    const got = []; let sum = 0;
+    while (fi < fin.length && fin[fi].t < start) fi++;
+    while (fi < fin.length && sum < net * 0.9) { got.push(fin[fi]); sum += fin[fi].usd || 0; fi++; }
+    // tiny follow-ups within 2 h belong to the same tranche (e.g. a test transfer before the main one)
+    while (fi < fin.length && got.length && fin[fi].t - got[got.length - 1].t < 2 * 3600e3) { got.push(fin[fi]); sum += fin[fi].usd || 0; fi++; }
+    const t0 = got.length ? got[0].t : null;
+    const nextStart = t0 ? t0 + 7 * 864e5 : 0;
+    const gas = t0 ? blo.filter((e) => e.t >= t0 - 864e5 && e.t <= nextStart && !e.tranche) : [];
+    for (const e of [...got, ...gas]) e.tranche = i + 1;
+    const viaBlofin = gas.reduce((a, e) => a + (e.usd || 0), 0);
+    const stayed = got.length ? net - sum - viaBlofin : 0;
+    tranches.push({
+      n: i + 1, nombre: tr.nombre || `Tramo ${i + 1}`, fecha: t0 || (tr.fecha ? Date.parse(tr.fecha + 'T12:00:00-03:00') : null), estado: got.length ? 'recibido' : 'pendiente',
+      bruto: gross, pct, comision: fee, neto: net, llegoTron: sum, viaBlofin, enBlofin: stayed, nota: tr.nota || null,
+      entradas: got.map((e) => ({ t: e.t, usd: e.usd, net: e.net, tx: e.tx })), gas: gas.map((e) => ({ t: e.t, usd: e.usd, net: e.net, label: e.label, ins: e.ins.map(([k, q]) => [TOK[k]?.group || '?', q]) })),
+    });
+    if (got.length) { const d = dayKey(t0); entryCosts[d] = (entryCosts[d] || 0) - fee - stayed; lastEnd = got[got.length - 1].t + 1; }
+  });
+}
+const flows = tranches.filter((t) => t.estado === 'recibido').map((t) => ({ t: t.fecha, usd: t.bruto, net: 'Tron', wallet: null, label: t.nombre, tramo: t.n, inferred: false })).concat(events.filter((e) => (e.type === 'in' || e.type === 'out') && !e.internal && !e.income && !e.ignored && e.usd >= 1)
   .map((e) => ({ t: e.t, usd: e.type === 'in' ? e.usd : -e.usd, net: e.net, wallet: e.wallet, label: e.label, inferred: !!e.inferred }))
-  .concat((AJUSTES.aportes || []).map((a) => ({ t: Date.parse(a.fecha), usd: +a.usd, net: a.red || 'Manual', wallet: null, label: a.nota || 'Ajuste manual', inferred: false })))
+  .concat((AJUSTES.aportes || []).map((a) => ({ t: Date.parse(a.fecha), usd: +a.usd, net: a.red || 'Manual', wallet: null, label: a.nota || 'Ajuste manual', inferred: false }))))
   .sort((a, b) => a.t - b.t);
 for (const e of events) if ((e.type === 'in' || e.type === 'out') && !e.internal && !e.income && !e.ignored && e.usd >= 1) e.flow = e.type === 'in' ? 'aporte' : 'retiro';
 const APORTES = flows.reduce((a, f) => a + f.usd, 0);
@@ -303,7 +360,7 @@ const perpFills = fills.filter((f) => !(f.coin.startsWith('@') || f.coin.include
 await timed('Precios de perps (desglose diario)', async () => {
   for (const c of new Set(perpFills.map((f) => f.coin))) { const t = reg('perp|' + c, { net: 'Hyperliquid', sym: c, group: 'PERP:' + c, hlPerpCoin: c }); await ensureHistory(t.key, DAY0 - 3600e3); }
 });
-const dailyBreak = dailyBreakdown({ events, holdings: H, day0: DAY0, now, perpFills, funding, perpMarks: (coin, T) => pxAt('perp|' + coin, T), openPerps, pnlTotal: NAV - APORTES });
+const dailyBreak = dailyBreakdown({ events, holdings: H, day0: DAY0, now, perpFills, funding, perpMarks: (coin, T) => pxAt('perp|' + coin, T), openPerps, pnlTotal: NAV - APORTES, entryCosts });
 for (const [d, b] of Object.entries(dailyBreak)) daily[d] = b.total; // the calendar shows the attributed daily PnL
 const perpsTotal = realized + unreal;
 
@@ -416,6 +473,7 @@ const txUrl = (e) => {
   if (!e.tx) return null;
   if (e.net === 'Hyperliquid') return `https://app.hyperliquid.xyz/explorer/tx/${e.tx}`;
   if (e.net === 'Solana') return `https://solscan.io/tx/${e.tx}`;
+  if (e.net === 'Tron') return `https://tronscan.org/#/transaction/${e.tx}`;
   return EXPLORERS[e.net] ? `${EXPLORERS[e.net]}/tx/${e.tx}` : null;
 };
 const DIR_ES = { 'Open Long': 'Abrir long', 'Open Short': 'Abrir short', 'Close Long': 'Cerrar long', 'Close Short': 'Cerrar short', 'Long > Short': 'Long → short', 'Short > Long': 'Short → long', 'Liquidated Isolated Long': 'Liquidación long', 'Liquidated Isolated Short': 'Liquidación short', 'Liquidated Cross Long': 'Liquidación long', 'Liquidated Cross Short': 'Liquidación short' };
@@ -425,6 +483,7 @@ const txs = events.filter((e) => !e.ignored && !(e.type !== 'perp' && (e.usd || 
     const legs = (l) => l.map(([k, q]) => [symOf(k), round(q, 8)]);
     let kind = e.type, label = e.label;
     if (e.type === 'perp') label = DIR_ES[e.dir] || e.dir;
+    else if (e.type === 'in' && e.capital) { kind = 'in'; label = e.capital === 'financiera' ? `Entrada de capital${e.tranche ? ` · ${tranches[e.tranche - 1]?.nombre || 'tramo ' + e.tranche}` : ''}` : e.label; }
     else if (e.type === 'in') { kind = 'in'; label = e.internal ? (e.pair ? `Interno · desde ${e.pair}` : 'Movimiento interno') : e.income ? 'Recompensa' : e.inferred ? e.label : e.flow ? 'Aporte' : 'Recibido'; }
     else if (e.type === 'out') { kind = 'out'; label = e.internal ? (e.pair ? `Interno · a ${e.pair}` : e.bridge ? `Interno · a ${e.bridge}` : 'Movimiento interno') : e.inferred ? e.label : e.flow ? 'Retiro' : 'Enviado'; }
     return {
@@ -445,12 +504,23 @@ const walletOut = WALLETS.map((w) => {
   const val = mine.reduce((a, h) => a + h.val, 0) + pa.reduce((a, p) => a + p.accountValue, 0);
   const byNet = {}; for (const h of mine) byNet[h.net] = (byNet[h.net] || 0) + h.val; for (const p of pa) byNet.Hyperliquid = (byNet.Hyperliquid || 0) + p.accountValue;
   const top = Object.entries(byNet).sort((a, b) => b[1] - a[1])[0]?.[0];
-  const link = w.type === 'solana' ? `https://solscan.io/account/${w.address}` : byNet.Hyperliquid || !top ? `https://app.hyperliquid.xyz/explorer/address/${w.address}` : `${EXPLORERS[top]}/address/${w.address}`;
+  const link = w.type === 'tron' ? `https://tronscan.org/#/address/${w.address}` : w.type === 'solana' ? `https://solscan.io/account/${w.address}` : byNet.Hyperliquid || !top ? `https://app.hyperliquid.xyz/explorer/address/${w.address}` : `${EXPLORERS[top]}/address/${w.address}`;
   return { id: w.id, label: w.label, address: w.address, type: w.type, val, nets: Object.keys(byNet).sort((a, b) => byNet[b] - byNet[a]), link };
 });
 for (const [n, s] of Object.entries(chainSources)) if (!s.complete && nets[n]) warn(`${n}: el historial puede estar incompleto (fuente: ${s.source})`);
 if (chainSources.Base?.source === 'none+walk' || chainSources.Base?.source === 'walk') {}
 for (const n of ['BSC', 'Ethereum', 'Base']) if (nets[n] && chainSources[n]?.source && !/blockscout|walk/.test(chainSources[n].source)) warn(`${n}: sin fuente pública de historial; se muestran saldos, no movimientos`);
+
+// ------------------------------------------------------------------ route of the capital (for the Capital tab)
+function capitalRoute() {
+  const steps = [];
+  for (const e of events.filter((x) => x.capital === 'financiera' || x.capital === 'blofin').sort((a, b) => a.t - b.t)) steps.push({ t: e.t, kind: e.capital, to: e.net, usd: round(e.usd || 0, 2), legs: e.ins.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), tx: txUrl(e), tramo: e.tranche || null });
+  for (const i of events.filter((x) => x.pairOut).sort((a, b) => a.t - b.t)) {
+    const o = i.pairOut;
+    steps.push({ t: o.t, kind: 'puente', from: o.net, to: i.net, usdOut: round(o.usd || 0, 2), usdIn: round(i.usd || 0, 2), cost: round((i.usd || 0) - (o.usd || 0), 2), outLegs: o.outs.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), inLegs: i.ins.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), txOut: txUrl(o), txIn: txUrl(i), tIn: i.t });
+  }
+  return steps.sort((a, b) => a.t - b.t);
+}
 
 // ------------------------------------------------------------------ output
 const byBlock = { stocks: 0, crypto: 0, perps: perpTotal, cash: 0 };
@@ -461,7 +531,8 @@ const data = {
   nav: NAV, byBlock, aportes: APORTES, pnl: NAV - APORTES,
   d24: perf(864e5), d7: perf(7 * 864e5),
   perpStats: { realized, unreal, fees: perpFees, funding: fundingTotal, closedPnl: perpClosedPnl, wins: winners, closedCount: closed.length },
-  pnlSplit: { perps: perpsTotal, tokens: tokensTotal, otros: NAV - APORTES - perpsTotal - tokensTotal },
+  pnlSplit: { perps: perpsTotal, tokens: tokensTotal, ingreso: Object.values(entryCosts).reduce((a, x) => a + x, 0), otros: NAV - APORTES - perpsTotal - tokensTotal - Object.values(entryCosts).reduce((a, x) => a + x, 0) },
+  capital: CAPITAL ? { objetivo: +CAPITAL.objetivo || null, tramos: tranches, ruta: capitalRoute() } : null,
   positions: positionsOut, dailyBreak, perf: perfOut, risk: riskOut,
   tokens, perpAccounts, openPerps, closedPerps: closed.slice(0, 500),
   txs, series, daily, flows: flows.map((f) => ({ ...f, usd: round(f.usd, 2) })),

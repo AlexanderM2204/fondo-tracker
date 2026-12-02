@@ -6,7 +6,7 @@ import { TOK, HL } from './tokens.mjs';
 import { EXPLORERS } from './evm.mjs';
 
 const MANUAL = JSON.parse(fs.readFileSync(new URL('../tokens-es.json', import.meta.url), 'utf8'));
-const NATIVE_CG = { ETH: 'ethereum', HYPE: 'hyperliquid', BNB: 'binancecoin', SOL: 'solana', BTC: 'bitcoin', KNTQ: 'kinetiq' };
+const NATIVE_CG = { ETH: 'ethereum', HYPE: 'hyperliquid', BNB: 'binancecoin', SOL: 'solana', BTC: 'bitcoin', KNTQ: 'kinetiq', TRX: 'tron', USDT: 'tether' };
 
 const xUrl = (h) => (h ? (String(h).startsWith('http') ? String(h).replace('twitter.com', 'x.com') : 'https://x.com/' + String(h).replace(/^@/, '')) : null);
 const firstSentences = (s, n = 2) => {
@@ -45,6 +45,7 @@ async function hlLogoOk(name, cache) {
 
 function explorerFor(t) {
   if (t.net === 'Solana') return `https://solscan.io/token/${t.mint}`;
+  if (t.net === 'Tron') return t.native ? 'https://tronscan.org/#/token/0' : `https://tronscan.org/#/token20/${t.addr}`;
   if (t.net === 'Hyperliquid') return t.tokenId ? `https://app.hyperliquid.xyz/explorer/token/${t.tokenId}` : 'https://app.hyperliquid.xyz/explorer';
   const base = EXPLORERS[t.net];
   if (!base) return null;

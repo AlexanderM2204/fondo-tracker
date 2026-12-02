@@ -67,5 +67,13 @@
     "web": "https://bitcoin.org",
     "x": "https://x.com/bitcoin",
     "chart": "https://app.hyperliquid.xyz/trade/BTC"
+  },
+  "TRX": {
+    "name": "TRON",
+    "cat": "Cripto",
+    "desc": "La moneda de TRON, la red donde más se mueve USDT en el mundo. El fondo la usa para pagar las comisiones de la wallet de Tron, donde entra el capital de cada tramo.",
+    "web": "https://tron.network",
+    "x": "https://x.com/trondao",
+    "chart": "https://app.hyperliquid.xyz/trade/TRX"
   }
 }
