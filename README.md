@@ -1,6 +1,6 @@
 # Fondo tracker
 
-Tracker de solo lectura del portfolio del fondo. Un proceso de GitHub Actions lee cada hora las direcciones públicas del fondo (Hyperliquid y trade[XYZ], Ethereum, Base, Arbitrum, BSC, Robinhood Chain, HyperEVM, Elysium y Solana), guarda los datos cifrados en `docs/data.json` y la página en `docs/` los descifra en el navegador con la contraseña.
+Tracker de solo lectura del portfolio del fondo. Un proceso de GitHub Actions lee cada 10 minutos las direcciones públicas del fondo (Hyperliquid y trade[XYZ], Ethereum, Base, Arbitrum, BSC, Robinhood Chain, HyperEVM, Elysium y Solana), publica los datos cifrados (`data.json`) junto con la página en `docs/` los descifra en el navegador con la contraseña.
 
 - Las direcciones y la contraseña están en los *secrets* del repositorio, no en el código.
 - Los datos publicados están cifrados (AES-GCM, clave derivada con PBKDF2). Los logs del workflow no muestran direcciones ni saldos.
