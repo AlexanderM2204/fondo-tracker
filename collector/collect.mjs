@@ -384,7 +384,14 @@ const riskOut = (() => {
   const short = openPerps.filter((p) => p.side === 'short').reduce((a, p) => a + p.notional, 0);
   const net = spot + long - short, gross = spot + long + short;
   const top = tokens.filter((t) => t.block !== 'cash').sort((a, b) => b.val - a.val)[0];
-  const alerts = openPerps.filter((p) => p.liq).map((p) => { const dist = Math.abs(p.liq - p.mark) / p.mark; return { name: p.name, venue: p.venue, side: p.side, lev: p.lev, liq: p.liq, mark: p.mark, dist: round(dist * 100, 1), level: dist < 0.15 ? 'alta' : dist < 0.25 ? 'media' : 'baja' }; }).filter((a) => a.level !== 'baja').sort((a, b) => a.dist - b.dist);
+  // A stop loss that triggers before the liquidation price caps the loss: then the alert is about the stop, not liquidation.
+  const alerts = openPerps.filter((p) => p.liq).map((p) => {
+    const dist = Math.abs(p.liq - p.mark) / p.mark;
+    const slFirst = p.sl && (p.side === 'short' ? p.sl.px < p.liq : p.sl.px > p.liq) && p.sl.sz >= p.size * 0.99;
+    const base = { name: p.name, venue: p.venue, side: p.side, lev: p.lev, liq: p.liq, mark: p.mark, dist: round(dist * 100, 1) };
+    if (slFirst) return { ...base, level: p.sl.dist < 10 ? 'stop' : 'baja', sl: p.sl.px, slDist: round(p.sl.dist, 1), slPnl: round(p.sl.pnlAt, 2), slType: p.sl.type };
+    return { ...base, level: dist < 0.15 ? 'alta' : dist < 0.25 ? 'media' : 'baja' };
+  }).filter((a) => a.level !== 'baja').sort((a, b) => a.dist - b.dist);
   return { spot, cash, cashPct: NAV ? cash / NAV * 100 : 0, long, short, net, netPct: NAV ? net / NAV * 100 : 0, gross, lev: NAV ? gross / NAV : 0, top: top ? { g: top.g, name: top.name, pct: top.val / NAV * 100 } : null, alerts };
 })();
 

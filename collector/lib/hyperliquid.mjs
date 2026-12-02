@@ -57,6 +57,22 @@ export async function hyperliquidWallet(w, st, fundAddrs) {
           logo: `https://app.hyperliquid.xyz/coins/${p.coin}.svg`,
         });
       }
+      // open orders: stop loss / take profit attached to each position (trigger orders)
+      if ((s?.assetPositions || []).some(({ position: p }) => parseFloat(p.szi))) {
+        try {
+          const orders = await hlPost({ type: 'frontendOpenOrders', user: w.address, dex });
+          for (const pos of out.open.filter((x) => x.wallet === w.id && x.venue === venueOf(dex))) {
+            const mine = (orders || []).filter((o) => o.coin === pos.coin && o.isTrigger && (o.reduceOnly || o.isPositionTpsl) && (pos.side === 'short' ? o.side === 'B' : o.side === 'A'));
+            for (const o of mine) {
+              const px = parseFloat(o.triggerPx), sz = parseFloat(o.sz) || pos.size; // sz 0 = whole position
+              const pnlAt = (pos.side === 'short' ? pos.entry - px : px - pos.entry) * Math.min(sz, pos.size);
+              const item = { px, sz: Math.min(sz, pos.size), type: o.orderType, dist: Math.abs(px - pos.mark) / pos.mark * 100, pnlAt };
+              if (/stop/i.test(o.orderType)) { if (!pos.sl || Math.abs(px - pos.mark) < Math.abs(pos.sl.px - pos.mark)) pos.sl = item; }
+              else if (/take profit/i.test(o.orderType)) { if (!pos.tp || Math.abs(px - pos.mark) < Math.abs(pos.tp.px - pos.mark)) pos.tp = item; }
+            }
+          }
+        } catch (e) { warn(`Hyperliquid órdenes ${venueOf(dex)}: ${e.message}`); }
+      }
     } catch (e) { warn(`Hyperliquid cuenta ${venueOf(dex)}: ${e.message}`); }
   }
 
