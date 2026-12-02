@@ -118,12 +118,15 @@ export function dailyBreakdown({ events, holdings, day0, now, perpFills, funding
     vals[i] = v;
   }
 
-  // perps: realized and funding by day, plus the change in unrealized PnL of open positions
-  const realizedBy = {}, fundingBy = {};
-  for (const f of perpFills) { const d = dayKey(f.t); realizedBy[d] = (realizedBy[d] || 0) + f.cpnl - f.fee; }
-  for (const f of funding) { const d = dayKey(f.t); fundingBy[d] = (fundingBy[d] || 0) + f.usdc; }
+  // perps: realized and funding by day and market, plus the change in unrealized PnL of open positions
+  const name = (c) => (c.includes(':') ? c.split(':')[1] : c);
+  const realizedBy = {}, fundingBy = {}, coinBy = {}; // coinBy[d][coin] = realized + funding (+ unrealized change below)
+  const addCoin = (d, c, v) => { ((coinBy[d] ||= {})[name(c)] = (coinBy[d][name(c)] || 0) + v); };
+  for (const f of perpFills) { const d = dayKey(f.t); realizedBy[d] = (realizedBy[d] || 0) + f.cpnl - f.fee; addCoin(d, f.coin, f.cpnl - f.fee); }
+  for (const f of funding) { const d = dayKey(f.t); fundingBy[d] = (fundingBy[d] || 0) + f.usdc; addCoin(d, f.coin, f.usdc); }
   const unrealAt = (T, last) => {
-    if (last) return openPerps.reduce((a, p) => a + p.pnl, 0);
+    const per = {};
+    if (last) { for (const p of openPerps) per[name(p.coin)] = (per[name(p.coin)] || 0) + p.pnl; return per; }
     const byCoin = {};
     for (const f of perpFills) {
       if (f.t > T) break;
@@ -133,11 +136,13 @@ export function dailyBreakdown({ events, holdings, day0, now, perpFills, funding
       else if (after !== 0 && Math.sign(after) !== Math.sign(s.size)) s.entry = f.px;
       s.size = Math.abs(after) < 1e-9 ? 0 : after;
     }
-    let u = 0;
-    for (const [coin, s] of Object.entries(byCoin)) { if (!s.size) continue; const m = perpMarks(coin, T); if (m) u += s.size * (m - s.entry); }
-    return u;
+    for (const [coin, s] of Object.entries(byCoin)) { if (!s.size) continue; const m = perpMarks(coin, T); if (m) per[name(coin)] = (per[name(coin)] || 0) + s.size * (m - s.entry); }
+    return per;
   };
-  const unreal = ends.map((T, i) => unrealAt(T, i === ends.length - 1));
+  const unrealPer = ends.map((T, i) => unrealAt(T, i === ends.length - 1));
+  const sumv = (o) => Object.values(o).reduce((a, x) => a + x, 0);
+  const unreal = unrealPer.map(sumv);
+  days.forEach((d, i) => { for (const c of new Set([...Object.keys(unrealPer[i]), ...Object.keys(i ? unrealPer[i - 1] : {})])) addCoin(d, c, (unrealPer[i][c] || 0) - ((i ? unrealPer[i - 1][c] : 0) || 0)); });
 
   // bridge costs: what was lost between leaving one wallet/network and arriving at another (same token)
   const bridgeBy = {};
@@ -167,7 +172,8 @@ export function dailyBreakdown({ events, holdings, day0, now, perpFills, funding
     acc += total;
     // the last day absorbs the small remainder (gas paid in stablecoins, rounding) so the days add up to the total PnL
     if (i === days.length - 1 && pnlTotal != null) { otros += pnlTotal - acc; }
-    out[d] = { total: r2(perps.total + tok + otros), perps: { realized: r2(perps.realized), funding: r2(perps.funding), unrealized: r2(perps.unrealized), total: r2(perps.total) }, tokens, otros: r2(otros) };
+    const byMarket = Object.fromEntries(Object.entries(coinBy[d] || {}).filter(([, v]) => Math.abs(v) >= 0.5).map(([c, v]) => [c, r2(v)]));
+    out[d] = { total: r2(perps.total + tok + otros), perps: { realized: r2(perps.realized), funding: r2(perps.funding), unrealized: r2(perps.unrealized), total: r2(perps.total), byMarket }, tokens, otros: r2(otros) };
   });
   return out;
 }

@@ -168,6 +168,20 @@ td a.ext{color:var(--fg-3);text-decoration:none;font-size:12px}
 td a.ext:hover{color:var(--fg)}
 .badge-auto{font-size:11px;color:var(--fg-3);margin-top:6px}
 .flowtag{font-size:10.5px;color:var(--fg-3);margin-left:6px}
+.alertbar{display:flex;gap:12px;align-items:flex-start;border-radius:10px;padding:11px 14px;font-size:13.5px;line-height:1.45}
+.alertbar.alta{background:#2B1515;border:1px solid #6A2A2A;color:#F7C2C2}
+.alertbar.media{background:#2A2410;border:1px solid #5A4A14;color:#F2D27A}
+.alertbar b{color:#fff}
+.alertbar .ic{font-weight:700;border:1.5px solid currentColor;border-radius:50%;width:18px;height:18px;display:grid;place-items:center;font-size:11px;flex:none;margin-top:1px}
+.story{font-size:14.5px;line-height:1.65;color:var(--fg-2)}
+.story p{margin:0 0 6px}
+.story b{color:var(--fg);font-weight:600}
+.story .up b,.story b.up{color:var(--up)} .story .down b,.story b.down{color:var(--down)}
+.legend2{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px;font-size:12.5px;color:var(--fg-2)}
+.legend2 span{display:inline-flex;align-items:center;gap:6px}
+.legend2 i{width:14px;height:3px;border-radius:2px;display:inline-block}
+.riskgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+@media (max-width:1000px){.riskgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .pb{display:grid;grid-template-columns:minmax(0,210px) minmax(0,1fr) 92px 66px;gap:12px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line);cursor:pointer;border-radius:6px}
 .pb:last-child{border-bottom:none}
 .pb:hover{background:rgba(255,255,255,.02)}
@@ -219,14 +233,16 @@ td a.ext:hover{color:var(--fg)}
 
   <!-- RESUMEN -->
   <section data-view="resumen" class="wrap" style="padding:0;gap:16px">
+    <div id="alerts" style="display:flex;flex-direction:column;gap:8px"></div>
     <div class="kpis" id="kpis"></div>
+    <div class="panel"><div class="ph"><h2>Resumen de la semana</h2><span class="hint" id="storyHint"></span></div><div class="story" id="story"></div></div>
     <div class="grid2">
       <div class="panel">
         <div class="ph">
-          <div class="seg" role="group" aria-label="Métrica" id="metric"><button data-m="nav" aria-pressed="true">NAV</button><button data-m="pnl" aria-pressed="false">PnL acumulado</button></div>
+          <div class="seg" role="group" aria-label="Métrica" id="metric"><button data-m="nav" aria-pressed="true">NAV</button><button data-m="pnl" aria-pressed="false">PnL acumulado</button><button data-m="perf" aria-pressed="false">Vs mercado</button></div>
           <div class="seg" role="group" aria-label="Período" id="range"><button data-d="7" aria-pressed="false">7D</button><button data-d="30" aria-pressed="false">1M</button><button data-d="90" aria-pressed="false">3M</button><button data-d="0" aria-pressed="true">Todo</button></div>
         </div>
-        <div class="chart" id="chart"><svg id="svg" role="img" aria-label="Evolución del fondo"></svg><div class="tip" id="tip"></div></div>
+        <div class="chart" id="chart"><svg id="svg" role="img" aria-label="Evolución del fondo"></svg><div class="tip" id="tip"></div></div><div class="legend2" id="chartLegend" hidden></div>
       </div>
       <div class="panel">
         <div class="ph"><h2>Distribución</h2><span class="hint">por bloque</span></div>
@@ -235,6 +251,7 @@ td a.ext:hover{color:var(--fg)}
         <div class="bars" id="netBars"></div>
       </div>
     </div>
+    <div class="panel"><div class="ph"><h2>Riesgo</h2><span class="hint">qué tan expuesto está el fondo hoy</span></div><div class="riskgrid" id="risk"></div></div>
     <div class="panel"><div class="ph"><h2>PnL por activo</h2><span class="hint">realizado + no realizado, desde el día 0 · tocá una fila para ver el detalle</span></div><div id="pnlBars"></div></div>
     <div class="grid2e">
       <div class="panel"><div class="ph"><h2>Principales tenencias</h2><button class="linkbtn" type="button" data-go="tokens">Ver todas →</button></div><div class="mini" id="topHold"></div></div>
@@ -345,7 +362,7 @@ function render(){
   document.getElementById('freshDot').style.background=mins<120?'var(--up)':'var(--s4)';
   document.getElementById('netsChip').textContent=`${D.wallets.length} wallets · ${D.nets.length} redes`;
   (D.positions||[]).forEach(p=>{if(p.logo&&!LOGO[p.g]) LOGO[p.g]=p.logo});
-  renderKpis(); renderAlloc(); renderPnl(); renderTop(); renderCal(); draw(); renderTokens(); renderPos(); renderPerps(); renderTx(); renderNets();
+  renderAlerts(); renderKpis(); renderStory(); renderRisk(); renderAlloc(); renderPnl(); renderTop(); renderCal(); draw(); renderTokens(); renderPos(); renderPerps(); renderTx(); renderNets();
   const wb=document.getElementById('warnBox'); wb.hidden=!D.warnings?.length;
   document.getElementById('warnList').innerHTML=(D.warnings||[]).map(w=>`<li>${esc(w)}</li>`).join('');
 }
@@ -353,9 +370,9 @@ function render(){
 function renderKpis(){
   const d24=D.d24, d7=D.d7, ps=D.perpStats, perpPnl=ps.realized+ps.unreal;
   const k=[
-    {cls:'hero',lbl:'NAV · valor del fondo',val:usd(NAV),sub:d24?`<span class="${cls(d24.usd)}">${sgn(d24.usd)} (${d24.pct!=null?sgn(d24.pct,2,'%'):'—'})</span> en 24h`:'Cambio 24h disponible pronto'},
+    {cls:'hero',lbl:'NAV · valor del fondo',val:usd(NAV),sub:(()=>{const ds=Object.keys(D.dailyBreak||{}).sort(), t=ds.length?D.dailyBreak[ds[ds.length-1]].total:null; if(t==null) return ''; const base=NAV-t; return `<span class="${cls(t)}">${sgn(t)} (${base>0?sgn(t/base*100,2,'%'):'—'})</span> hoy`})()},
     {lbl:'PnL total',val:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span>`,sub:(D.aportes>0?`${sgn(D.pnl/D.aportes*100,1,'%')} sobre aportes · `:'')+(D.pnlSplit?`tokens <span class="${cls(D.pnlSplit.tokens)}">${sgn(D.pnlSplit.tokens)}</span> · perps <span class="${cls(D.pnlSplit.perps)}">${sgn(D.pnlSplit.perps)}</span>`:'')},
-    {lbl:'Variación 7 días',val:d7&&d7.pct!=null?`<span class="${cls(d7.usd)}">${sgn(d7.pct,2,'%')}</span>`:'—',sub:d7?sgn(d7.usd)+' USD · sin aportes':''},
+    {lbl:'Rendimiento',val:D.perf?`<span class="${cls(D.perf.twr)}">${sgn(D.perf.twr,2,'%')}</span>`:'—',sub:D.perf?`desde el inicio · BTC ${sgn(D.perf.bench.BTC,1,'%')} · HYPE ${sgn(D.perf.bench.HYPE,1,'%')}`:''},
     {lbl:'PnL perps',val:`<span class="${cls(perpPnl)}">${sgn(perpPnl)}</span>`,sub:`${sgn(ps.realized)} realizado · ${sgn(ps.unreal)} abierto`},
     {lbl:'Aportes netos',val:usd(D.aportes),sub:'Entradas menos retiros'},
   ];
@@ -398,6 +415,8 @@ document.getElementById('calNext').onclick=()=>{if(calOff<0){calOff++;renderCal(
 const svg=document.getElementById('svg'), tip=document.getElementById('tip'), box=document.getElementById('chart');
 function draw(){
   if(!D) return;
+  document.getElementById('chartLegend').hidden=metric!=='perf';
+  if(metric==='perf'){drawPerf();return}
   const all=D.series.map(([t,nav,ap])=>({t,y:metric==='nav'?nav:nav-ap}));
   all.push({t:D.updatedAt,y:metric==='nav'?NAV:NAV-D.aportes});
   const cut=rangeD?D.updatedAt-rangeD*864e5:0; let view=all.filter(p=>p.t>=cut); if(view.length<2) view=all.slice(-2);
@@ -491,6 +510,76 @@ function renderNets(){
 document.getElementById('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b) go(b.dataset.tab)});
 document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
 function go(tab){document.querySelectorAll('#tabs button').forEach(x=>x.setAttribute('aria-selected',x.dataset.tab===tab));document.querySelectorAll('[data-view]').forEach(s=>s.hidden=s.dataset.view!==tab);if(tab==='resumen') draw();}
+
+// ---------- performance vs market: US$ 100 on day 0
+const SER=[{k:'fund',n:'Fondo',c:'#C5E89A',w:2.4},{k:'BTC',n:'BTC',c:'#F7931A',w:1.4},{k:'ETH',n:'ETH',c:'#8FA3E8',w:1.4},{k:'HYPE',n:'HYPE',c:'#5FE3C8',w:1.4}];
+function drawPerf(){
+  const P=D.perf; if(!P){svg.innerHTML='';return}
+  const cut=rangeD?D.updatedAt-rangeD*864e5:0; let view=P.pts.filter(p=>p.t>=cut); if(view.length<2) view=P.pts.slice(-2);
+  // rebase to 100 at the start of the visible period
+  const b=view[0]; view=view.map(p=>{const o={t:p.t}; for(const s of SER) o[s.k]=p[s.k]!=null&&b[s.k]?p[s.k]/b[s.k]*100:null; return o});
+  const W=box.clientWidth||600, Hh=320, pl=8, pr=64, pt=14, pb=26;
+  svg.setAttribute('viewBox',`0 0 ${W} ${Hh}`);
+  const ys=view.flatMap(p=>SER.map(s=>p[s.k]).filter(v=>v!=null)); let lo=Math.min(...ys), hi=Math.max(...ys); const pad=(hi-lo)*0.12||1; lo-=pad; hi+=pad;
+  const t0=view[0].t, span=Math.max(1,view[view.length-1].t-t0);
+  const x=t=>pl+(t-t0)*(W-pl-pr)/span, y=v=>pt+(hi-v)*(Hh-pt-pb)/(hi-lo);
+  let g=''; for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,yy=y(v); g+=`<line x1="${pl}" x2="${W-pr}" y1="${yy}" y2="${yy}" stroke="#1F3B34"/><text x="${W-pr+8}" y="${yy+4}" fill="#73897F" font-size="11" font-family="IBM Plex Mono,monospace">${fmt(v,0)}</text>`}
+  if(lo<100&&hi>100) g+=`<line x1="${pl}" x2="${W-pr}" y1="${y(100)}" y2="${y(100)}" stroke="#A9BDB3" stroke-dasharray="4 4" opacity=".5"/>`;
+  const nt=W<500?3:5; for(let i=0;i<=nt;i++){const t=t0+span*i/nt; g+=`<text x="${x(t)}" y="${Hh-6}" fill="#73897F" font-size="11" text-anchor="${i===0?'start':i===nt?'end':'middle'}" font-family="IBM Plex Sans,sans-serif">${dt(t,{day:'2-digit',month:'short'})}</text>`}
+  for(const s of [...SER].reverse()){const pts=view.filter(p=>p[s.k]!=null); if(pts.length<2) continue; g+=`<path d="${pts.map((p,i)=>`${i?'L':'M'}${x(p.t).toFixed(1)},${y(p[s.k]).toFixed(1)}`).join('')}" fill="none" stroke="${s.c}" stroke-width="${s.w}" ${s.k==='fund'?'':'opacity=".85"'}/>`}
+  svg.innerHTML=g+`<line id="cross" y1="${pt}" y2="${Hh-pb}" stroke="#A9BDB3" stroke-dasharray="3 3" opacity="0"/><rect x="${pl}" y="0" width="${W-pl-pr}" height="${Hh}" fill="transparent" id="hit"/>`;
+  const L=view[view.length-1];
+  document.getElementById('chartLegend').innerHTML=SER.map(s=>L[s.k]!=null?`<span><i style="background:${s.c}"></i>${s.n} <b class="num ${cls(L[s.k]-100)}">${sgn(L[s.k]-100,1,'%')}</b></span>`:'').join('')+'<span class="muted">· US$ 100 al inicio del período, sin contar aportes</span>';
+  const hit=svg.querySelector('#hit'), cross=svg.querySelector('#cross');
+  const move=e=>{const r=svg.getBoundingClientRect(); const cx=((e.touches?e.touches[0].clientX:e.clientX)-r.left)*(W/r.width); const tt=t0+(cx-pl)/(W-pl-pr)*span;
+    let p=view[0]; for(const q of view) if(Math.abs(q.t-tt)<Math.abs(p.t-tt)) p=q;
+    cross.setAttribute('x1',x(p.t));cross.setAttribute('x2',x(p.t));cross.setAttribute('opacity',1);
+    tip.innerHTML=`<div class="muted">${dt(p.t,{day:'2-digit',month:'short',year:'numeric'})}</div>`+SER.map(s=>p[s.k]!=null?`<div class="num"><span style="color:${s.c}">■</span> ${s.n} ${fmt(p[s.k],1)} <span class="${cls(p[s.k]-100)}">(${sgn(p[s.k]-100,1,'%')})</span></div>`:'').join('');
+    tip.style.left=Math.min(Math.max(x(p.t)*r.width/W,90),r.width-90)+'px'; tip.style.top=y(p.fund)*r.height/Hh+'px'; tip.style.opacity=1;};
+  const out=()=>{cross.setAttribute('opacity',0);tip.style.opacity=0};
+  hit.addEventListener('mousemove',move);hit.addEventListener('touchmove',move,{passive:true});hit.addEventListener('touchstart',move,{passive:true});hit.addEventListener('mouseleave',out);hit.addEventListener('touchend',out);
+}
+
+// ---------- liquidation alerts
+function renderAlerts(){
+  const A=D.risk?.alerts||[];
+  document.getElementById('alerts').innerHTML=A.map(a=>`<div class="alertbar ${a.level}" role="alert"><span class="ic">!</span><div>${a.level==='alta'?'<b>Riesgo alto de liquidación:</b>':'<b>Atención:</b>'} el ${a.side} de <b>${esc(a.name)}</b> (${a.lev}x, ${esc(a.venue)}) está a <b>${fmt(a.dist,1)}%</b> de su precio de liquidación (${fmt(a.liq,pd(a.liq))}; precio actual ${fmt(a.mark,pd(a.mark))}).</div></div>`).join('');
+}
+
+// ---------- risk at a glance
+function renderRisk(){
+  const R=D.risk; if(!R){document.getElementById('risk').innerHTML='';return}
+  const tiles=[
+    ['Exposición neta',`${sgn(R.netPct,0,'%')}`,`del NAV · spot ${usd(R.spot)} · perps long ${usd(R.long)} · short ${usd(R.short)}`],
+    ['Apalancamiento',`${fmt(R.lev,2)}x`,`exposición bruta ${usd(R.gross)}`],
+    ['Mayor posición',R.top?`${fmt(R.top.pct,1)}%`:'—',R.top?`${esc(R.top.name)} (${esc(R.top.g)})`:''],
+    ['Reserva en stables',`${fmt(R.cashPct,1)}%`,usd(R.cash)],
+    ['Peor caída',D.perf?`${fmt(D.perf.maxDD,1)}%`:'—','desde un máximo, sin contar aportes'],
+  ];
+  document.getElementById('risk').innerHTML=tiles.map(([l,v,s])=>`<div class="stat"><div class="lbl">${l}</div><div class="val num">${v}</div><div class="muted" style="font-size:11.5px;margin-top:3px">${s}</div></div>`).join('');
+}
+
+// ---------- the week in words
+function renderStory(){
+  const B=D.dailyBreak||{}, days=Object.keys(B).sort(), last=days.slice(-7);
+  if(!last.length){document.getElementById('story').innerHTML='';return}
+  const tot=last.reduce((a,d)=>a+B[d].total,0);
+  const c={};
+  for(const d of last){for(const [g,v] of Object.entries(B[d].tokens)) c[g]=(c[g]||0)+v; for(const [m,v] of Object.entries(B[d].perps.byMarket||{})) c['perp:'+m]=(c['perp:'+m]||0)+v; if(B[d].otros) c['__otros']=(c['__otros']||0)+B[d].otros;}
+  const label=k=>{if(k==='__otros') return 'puentes y comisiones'; if(k.startsWith('perp:')){const m=k.slice(5), o=D.openPerps.find(p=>p.name===m); return `perps de ${m}${o?` (${o.side} abierto)`:''}`;} const p=(D.positions||[]).find(x=>x.g===k); return p?.name||k;};
+  const items=Object.entries(c).filter(([,v])=>Math.abs(v)>=1);
+  const pos=items.filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]).slice(0,2), neg=items.filter(([,v])=>v<0).sort((a,b)=>a[1]-b[1]).slice(0,2);
+  const list=l=>l.map(([k,v])=>`${esc(label(k))} <b class="${cls(v)}">${sgn(v)}</b>`).join(' y ');
+  const today=B[days[days.length-1]];
+  const P=D.perf, R=D.risk;
+  const open=D.openPerps.map(p=>{const dist=p.liq?Math.abs(p.liq-p.mark)/p.mark*100:null; return `${p.side} ${esc(p.name)} ${p.lev}x${dist!=null?`, a ${fmt(dist,0)}% de liquidación`:''}`});
+  const spotOpen=(D.positions||[]).filter(p=>p.status==='abierta'&&p.val>=50).length;
+  document.getElementById('storyHint').textContent=`${dt(Date.parse(last[0]+'T12:00:00Z'),{day:'numeric',month:'short'})} – hoy`;
+  document.getElementById('story').innerHTML=
+   `<p>En los últimos 7 días el fondo ${tot>=0?'ganó':'perdió'} <b class="${cls(tot)}">${usd(Math.abs(tot))}</b>${P?` (<b class="${cls(P.d7)}">${sgn(P.d7,1,'%')}</b>)`:''}. ${pos.length?`Lo que más sumó: ${list(pos)}. `:''}${neg.length?`Lo que más restó: ${list(neg)}.`:''}</p>`+
+   `<p>Hoy va <b class="${cls(today.total)}">${sgn(today.total)}</b>. Desde el inicio, el fondo rinde <b class="${cls(P?.twr)}">${P?sgn(P.twr,1,'%'):'—'}</b> contra BTC ${P?sgn(P.bench.BTC,1,'%'):'—'}, ETH ${P?sgn(P.bench.ETH,1,'%'):'—'} y HYPE ${P?sgn(P.bench.HYPE,1,'%'):'—'} en el mismo período.</p>`+
+   `<p>${open.length?`Perps abiertos: ${open.join('; ')}. `:'No hay perps abiertos. '}${spotOpen?`${spotOpen} posiciones spot abiertas. `:''}${R?`El ${fmt(R.cashPct,0)}% del fondo está en stablecoins.`:''}</p>`;
+}
 
 // ---------- PnL by asset (Octav / CoinStats style)
 function renderPnl(){

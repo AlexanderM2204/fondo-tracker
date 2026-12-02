@@ -306,6 +306,43 @@ await timed('Precios de perps (desglose diario)', async () => {
 const dailyBreak = dailyBreakdown({ events, holdings: H, day0: DAY0, now, perpFills, funding, perpMarks: (coin, T) => pxAt('perp|' + coin, T), openPerps, pnlTotal: NAV - APORTES });
 for (const [d, b] of Object.entries(dailyBreak)) daily[d] = b.total; // the calendar shows the attributed daily PnL
 const perpsTotal = realized + unreal;
+
+// ------------------------------------------------------------------ performance: "US$ 100 on day 0", time-weighted
+// Each day's return = that day's PnL / (NAV at the start of the day + money that came in that day), chained.
+// Contributions do not move the curve, so it compares with BTC, ETH and HYPE over the same period.
+const BENCH = ['BTC', 'ETH', 'HYPE'];
+await timed('Precios de referencia (BTC, ETH, HYPE)', async () => {
+  for (const c of BENCH) { const t = reg('bench|' + c, { net: 'Hyperliquid', sym: c, group: 'BENCH:' + c, hlPerpCoin: c }); await ensureHistory(t.key, DAY0 - 864e5); }
+});
+const perfOut = (() => {
+  const days = Object.keys(dailyBreak).sort();
+  const dayEndT = (d) => Date.parse(d + 'T03:00:00Z') + 864e5;
+  const navEnd = (d) => { const T = dayEndT(d); let v = null; for (const [ts, y] of state.series) { if (ts <= T) v = y; else break; } return v; };
+  const inflowDay = (d) => flows.filter((f) => dayKey(f.t) === d && f.usd > 0).reduce((a, f) => a + f.usd, 0);
+  const b0 = Object.fromEntries(BENCH.map((c) => [c, pxAt('bench|' + c, DAY0)]));
+  const pts = [{ t: DAY0, fund: 100, ...Object.fromEntries(BENCH.map((c) => [c, 100])) }];
+  let idx = 100, peak = 100, maxDD = 0;
+  const rets = [];
+  days.forEach((d, i) => {
+    const base = (i ? navEnd(days[i - 1]) || 0 : 0) + inflowDay(d);
+    const r = base > 0 ? dailyBreak[d].total / base : 0;
+    rets.push([d, r]);
+    idx *= 1 + r; peak = Math.max(peak, idx); maxDD = Math.min(maxDD, idx / peak - 1);
+    const last = i === days.length - 1, T = last ? now : dayEndT(d);
+    const b = {};
+    for (const c of BENCH) { const px = last ? hlPerpPx(c)?.px ?? pxAt('bench|' + c, T) : pxAt('bench|' + c, T); b[c] = b0[c] && px ? round(100 * px / b0[c], 3) : null; }
+    pts.push({ t: T, d, fund: round(idx, 3), ...b });
+  });
+  const lastPt = pts[pts.length - 1];
+  const chain = (list) => (list.reduce((a, [, r]) => a * (1 + r), 1) - 1) * 100;
+  const byPnl = days.map((d) => ({ d, usd: dailyBreak[d].total, pct: (rets.find(([x]) => x === d)?.[1] || 0) * 100 }));
+  const best = byPnl.reduce((a, x) => (!a || x.usd > a.usd ? x : a), null), worst = byPnl.reduce((a, x) => (!a || x.usd < a.usd ? x : a), null);
+  return {
+    pts, twr: round(lastPt.fund - 100, 3), d7: round(chain(rets.slice(-7)), 3), maxDD: round(maxDD * 100, 2),
+    bench: Object.fromEntries(BENCH.map((c) => [c, lastPt[c] != null ? round(lastPt[c] - 100, 2) : null])),
+    best, worst, up: byPnl.filter((x) => x.usd > 0).length, down: byPnl.filter((x) => x.usd < 0).length,
+  };
+})();
 const tokensTotal = positions.reduce((a, p) => a + p.total, 0);
 
 // ------------------------------------------------------------------ tokens (aggregated by symbol group)
@@ -339,6 +376,18 @@ for (const [g, rows] of Object.entries(groups)) {
   });
 }
 tokens.sort((a, b) => b.val - a.val);
+// ------------------------------------------------------------------ risk at a glance
+const riskOut = (() => {
+  const spot = tokens.filter((t) => t.block !== 'cash').reduce((a, t) => a + t.val, 0);
+  const cash = tokens.filter((t) => t.block === 'cash').reduce((a, t) => a + t.val, 0);
+  const long = openPerps.filter((p) => p.side === 'long').reduce((a, p) => a + p.notional, 0);
+  const short = openPerps.filter((p) => p.side === 'short').reduce((a, p) => a + p.notional, 0);
+  const net = spot + long - short, gross = spot + long + short;
+  const top = tokens.filter((t) => t.block !== 'cash').sort((a, b) => b.val - a.val)[0];
+  const alerts = openPerps.filter((p) => p.liq).map((p) => { const dist = Math.abs(p.liq - p.mark) / p.mark; return { name: p.name, venue: p.venue, side: p.side, lev: p.lev, liq: p.liq, mark: p.mark, dist: round(dist * 100, 1), level: dist < 0.15 ? 'alta' : dist < 0.25 ? 'media' : 'baja' }; }).filter((a) => a.level !== 'baja').sort((a, b) => a.dist - b.dist);
+  return { spot, cash, cashPct: NAV ? cash / NAV * 100 : 0, long, short, net, netPct: NAV ? net / NAV * 100 : 0, gross, lev: NAV ? gross / NAV : 0, top: top ? { g: top.g, name: top.name, pct: top.val / NAV * 100 } : null, alerts };
+})();
+
 const closedMeta = {};
 for (const p of positions) {
   if (groups[p.g]) continue;
@@ -406,7 +455,7 @@ const data = {
   d24: perf(864e5), d7: perf(7 * 864e5),
   perpStats: { realized, unreal, fees: perpFees, funding: fundingTotal, closedPnl: perpClosedPnl, wins: winners, closedCount: closed.length },
   pnlSplit: { perps: perpsTotal, tokens: tokensTotal, otros: NAV - APORTES - perpsTotal - tokensTotal },
-  positions: positionsOut, dailyBreak,
+  positions: positionsOut, dailyBreak, perf: perfOut, risk: riskOut,
   tokens, perpAccounts, openPerps, closedPerps: closed.slice(0, 500),
   txs, series, daily, flows: flows.map((f) => ({ ...f, usd: round(f.usd, 2) })),
   nets: Object.values(nets).map((n) => ({ net: n.net, val: n.val, tokens: [...n.tokens], perps: !!n.perps })).sort((a, b) => b.val - a.val),
