@@ -8,7 +8,7 @@ GitHub no está respetando el horario programado del workflow. Esto hace que un 
 2. Completá:
    - **Token name:** `fondo-tracker cron`
    - **Expiration:** 1 año (366 days)
-   - **Repository access:** *Only select repositories* → elegí **fondo**
+   - **Repository access:** *Only select repositories* → elegí **fondo-tracker**
    - **Permissions → Repository permissions → Actions:** **Read and write** (no toques nada más)
 3. Tocá **Generate token** y copiá el token (empieza con `github_pat_`). GitHub lo muestra una sola vez.
 
@@ -19,7 +19,7 @@ Ese token solo puede lanzar o cancelar la actualización de este repo. No puede 
 1. Creá una cuenta gratis en https://console.cron-job.org/signup y entrá.
 2. Tocá **Create cronjob** y completá:
    - **Title:** `Fondo tracker`
-   - **URL:** `https://api.github.com/repos/AlexanderM2204/fondo/actions/workflows/update.yml/dispatches`
+   - **URL:** `https://api.github.com/repos/AlexanderM2204/fondo-tracker/actions/workflows/update.yml/dispatches`
    - **Execution schedule:** *Every 10 minutes*
 3. Abrí la pestaña **Advanced** y completá:
    - **Request method:** `POST`
