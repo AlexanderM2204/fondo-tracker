@@ -36,7 +36,7 @@ if (fs.existsSync(STATE_FILE)) {
 }
 if (state.v !== 2) state = { v: 2 };
 state.startMs ||= Date.parse(process.env.HISTORY_START || AJUSTES.inicio || '2026-11-01T00:00:00Z');
-state.hourly ||= []; state.hl ||= {}; state.evm ||= {}; state.sol ||= {}; state.tron ||= {}; state.meta ||= {}; state.px ||= {}; state.solMeta ||= {};
+state.hourly ||= []; state.hl ||= {}; state.evm ||= {}; state.sol ||= {}; state.tron ||= {}; state.inferredIn ||= {}; state.meta ||= {}; state.px ||= {}; state.solMeta ||= {};
 useHistoryCache(state.px);
 
 const fundAddrs = new Set(WALLETS.map((w) => w.address.toLowerCase()));
@@ -110,7 +110,7 @@ for (const w of WALLETS.filter((x) => x.type === 'solana')) {
   for (const t of Object.values(TOK)) if (t.addr || t.mint) (bySym[`${t.net}|${t.group}`] ||= []).push(t);
   for (const list of Object.values(bySym)) {
     if (list.length < 2) continue;
-    list.sort((a, b) => (PX[b.key]?.liq ?? (PX[b.key] ? 1 : 0)) - (PX[a.key]?.liq ?? (PX[a.key] ? 1 : 0)) || (b.listed ? 1 : 0) - (a.listed ? 1 : 0));
+    list.sort((a, b) => (b.listed ? 1 : 0) - (a.listed ? 1 : 0) || (PX[b.key]?.liq ?? (PX[b.key] ? 1 : 0)) - (PX[a.key]?.liq ?? (PX[a.key] ? 1 : 0)));
     for (const t of list.slice(1)) { const id = String(t.addr || t.mint); t.group = `${t.group}·${id.replace(/^0x/, '').slice(0, 4)}`; t.lookalike = true; }
   }
 }
@@ -126,7 +126,7 @@ for (const h of holdings) {
   H.push({ ...h, px: p.px, ch: p.ch, val });
 }
 const perpTotal = perpAccounts.reduce((a, x) => a + x.accountValue, 0);
-const NAV = H.reduce((a, h) => a + h.val, 0) + perpTotal;
+let NAV = H.reduce((a, h) => a + h.val, 0) + perpTotal;
 log(`Tenencias valuadas: ${H.length}`);
 
 // ------------------------------------------------------------------ historical prices
@@ -154,6 +154,38 @@ for (const e of events) {
 }
 const usdOf = (legs, t) => legs.reduce((a, [k, q]) => a + q * (pxAt(k, t) || 0), 0);
 
+// ------------------------------------------------------------------ tokens that are not the fund's
+// Alex's rule: only moves among the fund's wallets, BloFin, the financiera and the fund's own bridges count. A token
+// that the fund never bought (no swap) and that is not a stablecoin or a native coin only reached the wallets as an
+// unsolicited transfer (airdrop / scam): it is dropped from balances, history and PnL.
+{
+  const bought = new Set();
+  const val = (k, q) => q * (PX[k]?.px || 0);
+  for (const e of events) {
+    if (e.type !== 'swap') continue;
+    // only the main token received counts as bought (scam tokens ride along inside launchpad swaps); what the fund
+    // sends out in a swap was the fund's too
+    const main = e.ins.slice().sort((a, b) => val(b[0], b[1]) - val(a[0], a[1]))[0];
+    if (main) bought.add(TOK[main[0]]?.group);
+    for (const [k] of e.outs) bought.add(TOK[k]?.group);
+  }
+  for (const h of holdings) if (h.net === 'Hyperliquid') bought.add(TOK[h.key]?.group); // Hyperliquid spot is bought on the exchange
+  const NATIVE = new Set(['ETH', 'HYPE', 'SOL', 'TRX', 'BNB', 'BTC']);
+  const ours = (k) => { const t = TOK[k]; return !t || t.native || isStableGroup(t.group) || NATIVE.has(t.group) || bought.has(t.group); };
+  const spam = new Set(Object.keys(TOK).filter((k) => !ours(k)));
+  for (let i = holdings.length - 1; i >= 0; i--) if (spam.has(holdings[i].key)) holdings.splice(i, 1);
+  for (let i = H.length - 1; i >= 0; i--) if (spam.has(H[i].key)) H.splice(i, 1); // valued balances were built above
+  NAV = H.reduce((a, h) => a + h.val, 0) + perpTotal;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.type === 'perp') continue;
+    e.ins = e.ins.filter(([k]) => !spam.has(k)); e.outs = e.outs.filter(([k]) => !spam.has(k));
+    if (!e.ins.length && !e.outs.length && !(e.feeNative > 0)) events.splice(i, 1);
+    else if (e.type === 'swap' && (!e.ins.length || !e.outs.length)) e.type = e.ins.length ? 'in' : 'out';
+  }
+  if (spam.size) log(`Tokens ajenos descartados: ${spam.size}`);
+}
+
 // ------------------------------------------------------------------ unseen moves (balances that history does not explain)
 const keyOf = (e, k) => `${e.net}|${e.wallet}|${k}`;
 {
@@ -180,10 +212,20 @@ const keyOf = (e, k) => `${e.net}|${e.wallet}|${k}`;
       bal = Math.max(0, bal + q);
     }
     const left = (cur[pos] || 0) - bal;
-    if (Math.abs(left) * px >= 1) {
-      if (left > 0) events.push({ t: list.length ? Math.min(state.startMs, list[0][0] - 1000) : state.startMs, net, wallet, type: 'in', ins: [[key, left]], outs: [], tx: null, inferred: true, initial: true, label: 'Saldo inicial' });
-      else events.push({ t: Date.now() - 60e3, net, wallet, type: 'out', outs: [[key, -left]], ins: [], tx: null, inferred: true, label: 'Salida no rastreada' });
+    // Balance that history does not explain (e.g. native gas bridged to a chain without public history). The first
+    // time it is seen it is placed at the wallet's first activity on that chain; later increases at the run that
+    // detects them (runs are 10 min apart). Detection times are kept in the state so they do not drift.
+    const stored = (state.inferredIn[pos] ||= []);
+    const tol = Math.max(1e-9, px > 0 ? 0.5 / px : 1e-9);
+    let sum = stored.reduce((a, x) => a + x.q, 0);
+    if (left > 0 && left * px >= 1 && left > sum + tol) {
+      const firstHere = Math.min(...events.filter((e) => e.net === net && e.wallet === wallet && !e.inferred && e.t > 0).map((e) => e.t));
+      const t = stored.length ? Date.now() : Number.isFinite(firstHere) ? firstHere - 1000 : list.length ? list[0][0] - 1000 : state.startMs;
+      stored.push({ t, q: left - sum, first: !stored.length }); sum = left;
     }
+    while (stored.length && sum > Math.max(0, left) + tol) { const x = stored[stored.length - 1]; const cut = Math.min(x.q, sum - Math.max(0, left)); x.q -= cut; sum -= cut; if (x.q <= tol) stored.pop(); }
+    for (const x of stored) events.push({ t: x.t, net, wallet, type: 'in', ins: [[key, x.q]], outs: [], tx: null, inferred: true, initial: !!x.first, label: x.first ? 'Saldo inicial' : 'Entrada no rastreada' });
+    if (left < 0 && -left * px >= 1) events.push({ t: Date.now() - 60e3, net, wallet, type: 'out', outs: [[key, -left]], ins: [], tx: null, inferred: true, label: 'Salida no rastreada' });
   }
 }
 
@@ -212,7 +254,8 @@ if (CAPITAL) {
     const cp = String(e.cp || '').toLowerCase();
     if (fin.has(cp)) Object.assign(e, { capital: 'financiera', internal: true, label: 'Entrada de capital' });
     else if (blo.has(cp)) Object.assign(e, { capital: 'blofin', internal: true, label: 'Desde BloFin' });
-    else if (CAPITAL.fuentes?.gasInicialDesdeBlofin && e.initial && e.ins.every(([k]) => TOK[k]?.native)) Object.assign(e, { capital: 'blofin', internal: true, label: 'Gas desde BloFin' });
+    else if (CAPITAL.fuentes?.walletEntrada && e.wallet === CAPITAL.fuentes.walletEntrada && !e.inferred && !fundAddrs.has(cp) && e.ins.length && e.ins.every(([k]) => isStableGroup(TOK[k]?.group))) Object.assign(e, { capital: 'financiera', internal: true, label: 'Entrada de capital' });
+    else if (CAPITAL.fuentes?.gasInicialDesdeBlofin && e.initial && e.t <= DAY0 + 864e5 && e.ins.every(([k]) => TOK[k]?.native)) Object.assign(e, { capital: 'blofin', internal: true, label: 'Gas desde BloFin' });
   }
 }
 // Pair moves between the fund's own wallets and venues (bridges): an exit and an entry of similar value
@@ -224,12 +267,20 @@ if (CAPITAL) {
     let best = null;
     for (const o of outs) {
       if (o.matched || (o.net === i.net && o.wallet === i.wallet)) continue;
-      if (o.t > i.t + 120e3 || o.t < i.t - 48 * 3600e3) continue; // the exit comes first (2 min tolerance for clocks)
+      if (o.t > i.t + (i.inferred ? 6 * 3600e3 : 120e3) || o.t < i.t - 48 * 3600e3) continue; // the exit comes first (2 min tolerance; 6 h for inferred entries)
       const diff = Math.abs(o.usd - i.usd), gap = Math.abs(i.t - o.t);
       if (diff <= Math.max(3, 0.03 * o.usd) && (!best || gap < best.gap)) best = { o, diff, gap };
     }
     if (best) { best.o.matched = i.matched = true; best.o.internal = i.internal = true; i.pair = best.o.net; best.o.pair = i.net; i.pairOut = best.o; best.o.pairIn = i; }
   }
+}
+// Inflows from addresses that are not the fund's, BloFin, the financiera nor a matched bridge are not the fund's
+// business (dust sent to trick you into copying a lookalike address, unknown deposits). They are left out of
+// contributions and history; anything worth more than US$ 5 is listed in the data notes so Alex can say what it was.
+for (const e of events) {
+  if (e.type !== 'in' || e.internal || e.capital || e.ignored || e.forced || e.income || e.inferred || e.net === 'Hyperliquid') continue;
+  e.ignored = true; e.unknown = true;
+  if ((e.usd || 0) >= 5) warn(`Entrada desde una dirección desconocida en ${e.net}: ${round(e.usd, 2)} USD (${e.ins.map(([k, q]) => `${round(q, 4)} ${TOK[k]?.sym}`).join(', ')}). No se cuenta como aporte; avisá si fue tuya.`);
 }
 const tranches = [];
 const entryCosts = {}; // day -> on-ramp fees and what stayed in BloFin
@@ -237,7 +288,14 @@ if (CAPITAL?.tramos?.length) {
   const fin = events.filter((e) => e.capital === 'financiera').sort((a, b) => a.t - b.t);
   const blo = events.filter((e) => e.capital === 'blofin').sort((a, b) => a.t - b.t);
   let fi = 0, lastEnd = 0;
-  CAPITAL.tramos.forEach((tr, i) => {
+  const configured = CAPITAL.tramos.reduce((a, t) => a + (+t.bruto || 0) * (1 - (+t.comision_pct || 0) / 100), 0);
+  const arrived = fin.reduce((a, e) => a + (e.usd || 0), 0);
+  const tramosAll = CAPITAL.tramos.slice();
+  if (arrived > configured * 1.02 + 50) { // more capital arrived than the configured tranches explain
+    const extra = fin.filter((e, i) => fin.slice(0, i + 1).reduce((a, x) => a + (x.usd || 0), 0) > configured + 1);
+    if (extra.length) tramosAll.push({ nombre: `Tramo ${CAPITAL.tramos.length + 1}`, bruto: extra.reduce((a, e) => a + (e.usd || 0), 0), comision_pct: 0, nota: 'comisión sin cargar', auto: true });
+  }
+  tramosAll.forEach((tr, i) => {
     const pct = +tr.comision_pct || 0, gross = +tr.bruto, fee = gross * pct / 100, net = gross - fee;
     const start = tr.fecha ? Date.parse(tr.fecha + 'T00:00:00-03:00') - 2 * 864e5 : lastEnd;
     const got = []; let sum = 0;
@@ -488,7 +546,7 @@ const txs = events.filter((e) => !e.ignored && !(e.type !== 'perp' && (e.usd || 
     let kind = e.type, label = e.label;
     if (e.type === 'perp') label = DIR_ES[e.dir] || e.dir;
     else if (e.type === 'in' && e.capital) { kind = 'in'; label = e.capital === 'financiera' ? `Entrada de capital${e.tranche ? ` · ${tranches[e.tranche - 1]?.nombre || 'tramo ' + e.tranche}` : ''}` : e.label; }
-    else if (e.type === 'in') { kind = 'in'; label = e.internal ? (e.pair ? `Interno · desde ${e.pair}` : 'Movimiento interno') : e.income ? 'Recompensa' : e.inferred ? e.label : e.flow ? 'Aporte' : 'Recibido'; }
+    else if (e.type === 'in') { kind = 'in'; label = e.internal ? (e.pair ? `Interno · desde ${e.pair}` : 'Movimiento interno') : e.income ? (e.label === 'Airdrop' ? 'Airdrop' : 'Recompensa') : e.inferred ? e.label : e.flow ? 'Aporte' : 'Recibido'; }
     else if (e.type === 'out') { kind = 'out'; label = e.internal ? (e.pair ? `Interno · a ${e.pair}` : e.bridge ? `Interno · a ${e.bridge}` : 'Movimiento interno') : e.inferred ? e.label : e.flow ? 'Retiro' : 'Enviado'; }
     return {
       t: e.t, net: e.net, w: e.wallet, kind, label, internal: !!e.internal, flow: e.flow || null,

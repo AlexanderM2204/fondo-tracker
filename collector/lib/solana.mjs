@@ -19,7 +19,7 @@ export async function jupiterMeta(mints, cache) {
   }
 }
 function regMint(m, meta) {
-  return reg(solKey(m), { net: 'Solana', mint: m, sym: meta?.sym || m.slice(0, 4) + '…', name: meta?.name || 'Token', group: groupOf(meta?.sym || m), logo: meta?.logo, jupTags: meta?.tags, verified: meta?.verified, web: meta?.web, xUrl: meta?.x, gtNet: 'solana' });
+  return reg(solKey(m), { native: m === SOL_MINT || undefined, net: 'Solana', mint: m, sym: meta?.sym || m.slice(0, 4) + '…', name: meta?.name || 'Token', group: groupOf(meta?.sym || m), logo: meta?.logo, jupTags: meta?.tags, verified: meta?.verified, web: meta?.web, xUrl: meta?.x, gtNet: 'solana' });
 }
 
 export async function solanaWallet(w, S, metaCache) {
@@ -112,7 +112,10 @@ export async function solanaWallet(w, S, metaCache) {
       S.sigs[sig] = { t: (tx.blockTime || 0) * 1000, ins, outs, fee, cp };
     } catch (e) {
       if (/429|rate|too many/i.test(e.message)) { warn('Solana: límite de uso del RPC; el resto se procesa en la próxima corrida'); break; }
-      S.pending.push(S.pending.shift()); // move the failing one to the back and continue
+      // move the failing one to the back; after 3 failed attempts give up on it (pruned or unreadable on the public RPC)
+      S.tries ||= {}; S.tries[sig] = (S.tries[sig] || 0) + 1;
+      const failed = S.pending.shift();
+      if (S.tries[sig] < 3) S.pending.push(failed); else S.sigs[sig] = { t: 0, ins: [], outs: [], fee: 0, unreadable: true };
       parsed++;
     }
   }

@@ -75,5 +75,12 @@
     "web": "https://tron.network",
     "x": "https://x.com/trondao",
     "chart": "https://app.hyperliquid.xyz/trade/TRX"
+  },
+  "USDG": {
+    "name": "Global Dollar",
+    "cat": "Stablecoin",
+    "desc": "Dólar digital emitido por Paxos y regulado en Singapur, respaldado por efectivo y bonos del Tesoro de EE.UU. Siempre vale 1 dólar. Es la stablecoin principal de Robinhood Chain.",
+    "web": "https://www.globaldollar.com",
+    "x": "https://x.com/Paxos"
   }
 }
