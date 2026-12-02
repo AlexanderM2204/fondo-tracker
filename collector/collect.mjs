@@ -431,17 +431,44 @@ const perpsTotal = realized + unreal;
 // ------------------------------------------------------------------ performance: "US$ 100 on day 0", time-weighted
 // Each day's return = that day's PnL / (NAV at the start of the day + money that came in that day), chained.
 // Contributions do not move the curve, so it compares with BTC, ETH and HYPE over the same period.
-const BENCH = ['BTC', 'ETH', 'HYPE'];
-await timed('Precios de referencia (BTC, ETH, HYPE)', async () => {
-  for (const c of BENCH) { const t = reg('bench|' + c, { net: 'Hyperliquid', sym: c, group: 'BENCH:' + c, hlPerpCoin: c }); await ensureHistory(t.key, DAY0 - 864e5); }
+// Benchmarks: crypto (BTC, ETH, HYPE), US stocks (S&P 500 and Nasdaq 100, via trade[XYZ] index perps on Hyperliquid)
+// and the US Treasury rate (FRED, 3-month by default): the fund's hurdle — performance fees only above it.
+const BENCH = [{ k: 'BTC', coin: 'BTC' }, { k: 'ETH', coin: 'ETH' }, { k: 'HYPE', coin: 'HYPE' }, { k: 'SP500', coin: 'xyz:SP500' }, { k: 'NDX', coin: 'xyz:XYZ100' }];
+await timed('Precios de referencia (cripto, acciones, Tesoro)', async () => {
+  for (const b of BENCH) { const t = reg('bench|' + b.k, { net: 'Hyperliquid', sym: b.k, group: 'BENCH:' + b.k, hlPerpCoin: b.coin }); await ensureHistory(t.key, DAY0 - 864e5); }
+  const series = CAPITAL?.umbral || 'DGS3MO';
+  state.tbill ||= {};
+  if (state.tbill.series !== series || !state.tbill.at || Date.now() - state.tbill.at > 6 * 3600e3) {
+    try {
+      const r = await fetch(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${series}`, { signal: AbortSignal.timeout(30000), headers: { 'user-agent': 'fondo-tracker/2.0' } });
+      const rows = {};
+      for (const line of (await r.text()).split('\n').slice(1)) { const [d, v] = line.trim().split(','); if (d >= '2026-01-01' && v && !isNaN(+v)) rows[d] = +v; }
+      if (Object.keys(rows).length) state.tbill = { series, at: Date.now(), rows };
+    } catch (e) { warn('Tasa del Tesoro (FRED): ' + e.message); }
+  }
 });
+// value of US$ 100 invested at the Treasury rate from day 0 until T (compounded daily, latest published rate)
+const tbillIndex = (() => {
+  const rows = state.tbill?.rows || {}, dates = Object.keys(rows).sort();
+  if (!dates.length) return null;
+  const rateOn = (d) => { let y = null; for (const x of dates) { if (x <= d) y = rows[x]; else break; } return y ?? rows[dates[0]]; };
+  return (T) => {
+    let idx = 100, t = DAY0;
+    while (t < T) {
+      const d = dayKey(t), next = Math.min(T, Date.parse(d + 'T03:00:00Z') + 864e5);
+      idx *= Math.pow(1 + rateOn(d) / 100 / 365, (next - t) / 864e5);
+      t = next > t ? next : T;
+    }
+    return idx;
+  };
+})();
 const perfOut = (() => {
   const days = Object.keys(dailyBreak).sort();
   const dayEndT = (d) => Date.parse(d + 'T03:00:00Z') + 864e5;
   const navEnd = (d) => { const T = dayEndT(d); let v = null; for (const [ts, y] of state.series) { if (ts <= T) v = y; else break; } return v; };
   const inflowDay = (d) => flows.filter((f) => dayKey(f.t) === d && f.usd > 0).reduce((a, f) => a + f.usd, 0);
-  const b0 = Object.fromEntries(BENCH.map((c) => [c, pxAt('bench|' + c, DAY0)]));
-  const pts = [{ t: DAY0, fund: 100, ...Object.fromEntries(BENCH.map((c) => [c, 100])) }];
+  const b0 = Object.fromEntries(BENCH.map((b) => [b.k, pxAt('bench|' + b.k, DAY0)]));
+  const pts = [{ t: DAY0, fund: 100, ...Object.fromEntries(BENCH.map((b) => [b.k, 100])), TBILL: tbillIndex ? 100 : null }];
   let idx = 100, peak = 100, maxDD = 0;
   const rets = [];
   days.forEach((d, i) => {
@@ -450,17 +477,21 @@ const perfOut = (() => {
     rets.push([d, r]);
     idx *= 1 + r; peak = Math.max(peak, idx); maxDD = Math.min(maxDD, idx / peak - 1);
     const last = i === days.length - 1, T = last ? now : dayEndT(d);
-    const b = {};
-    for (const c of BENCH) { const px = last ? hlPerpPx(c)?.px ?? pxAt('bench|' + c, T) : pxAt('bench|' + c, T); b[c] = b0[c] && px ? round(100 * px / b0[c], 3) : null; }
-    pts.push({ t: T, d, fund: round(idx, 3), ...b });
+    const bv = {};
+    for (const b of BENCH) { const px = last && !b.coin.includes(':') ? hlPerpPx(b.coin)?.px ?? pxAt('bench|' + b.k, T) : pxAt('bench|' + b.k, T); bv[b.k] = b0[b.k] && px ? round(100 * px / b0[b.k], 3) : null; }
+    pts.push({ t: T, d, fund: round(idx, 3), ...bv, TBILL: tbillIndex ? round(tbillIndex(T), 4) : null });
   });
   const lastPt = pts[pts.length - 1];
   const chain = (list) => (list.reduce((a, [, r]) => a * (1 + r), 1) - 1) * 100;
   const byPnl = days.map((d) => ({ d, usd: dailyBreak[d].total, pct: (rets.find(([x]) => x === d)?.[1] || 0) * 100 }));
   const best = byPnl.reduce((a, x) => (!a || x.usd > a.usd ? x : a), null), worst = byPnl.reduce((a, x) => (!a || x.usd < a.usd ? x : a), null);
+  const keys = [...BENCH.map((b) => b.k), 'TBILL'];
+  const twr = round(lastPt.fund - 100, 3);
+  const tb = lastPt.TBILL != null ? round(lastPt.TBILL - 100, 3) : null;
   return {
-    pts, twr: round(lastPt.fund - 100, 3), d7: round(chain(rets.slice(-7)), 3), maxDD: round(maxDD * 100, 2),
-    bench: Object.fromEntries(BENCH.map((c) => [c, lastPt[c] != null ? round(lastPt[c] - 100, 2) : null])),
+    pts, twr, d7: round(chain(rets.slice(-7)), 3), maxDD: round(maxDD * 100, 2),
+    bench: Object.fromEntries(keys.map((k) => [k, lastPt[k] != null ? round(lastPt[k] - 100, 2) : null])),
+    umbral: tb != null ? { serie: state.tbill.series, tasa: state.tbill.rows[Object.keys(state.tbill.rows).sort().pop()], rinde: tb, exceso: round(twr - tb, 3) } : null,
     best, worst, up: byPnl.filter((x) => x.usd > 0).length, down: byPnl.filter((x) => x.usd < 0).length,
   };
 })();
