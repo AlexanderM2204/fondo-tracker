@@ -41,6 +41,8 @@ function isMove(e) {
 
 export function tokenPositions(events, holdingsNow) {
   const pos = {};
+  const byDay = {}; // realized PnL of spot sales per day and token (for the calendar's "realized only" view)
+  const addDay = (t, g, v) => { const d = dayKey(t); ((byDay[d] ||= {})[g] = (byDay[d][g] || 0) + v); };
   const P = (g) => (pos[g] ||= { g, qty: 0, cost: 0, boughtQty: 0, spent: 0, soldQty: 0, received: 0, realized: 0, gas: 0, buys: 0, sells: 0, first: null, last: null });
   for (const e of events.filter((x) => !x.ignored && x.type !== 'perp').sort((a, b) => a.t - b.t)) {
     if (isMove(e)) continue;
@@ -54,12 +56,12 @@ export function tokenPositions(events, holdingsNow) {
     for (const [k, q, bv] of outs) {
       const g = grp(k); if (!isSpotGroup(g)) continue;
       const p = P(g); const avg = p.qty > 0 ? p.cost / p.qty : 0, n = Math.min(q, p.qty);
-      if (trade) { p.soldQty += q; p.received += bv; p.realized += bv - avg * n; p.sells++; }
+      if (trade) { p.soldQty += q; p.received += bv; p.realized += bv - avg * n; p.sells++; addDay(e.t, g, bv - avg * n); }
       p.qty -= n; p.cost -= avg * n; p.last = e.t;
     }
     if (e.feeNative && e.feeKey && isSpotGroup(grp(e.feeKey))) { // gas paid in the native token: a small realized cost
       const p = P(grp(e.feeKey)); const avg = p.qty > 0 ? p.cost / p.qty : pxAt(e.feeKey, e.t) || 0, n = Math.min(e.feeNative, Math.max(p.qty, 0));
-      p.gas += e.feeNative * (pxAt(e.feeKey, e.t) || 0); p.realized -= avg * n; p.qty -= n; p.cost -= avg * n;
+      p.gas += e.feeNative * (pxAt(e.feeKey, e.t) || 0); p.realized -= avg * n; p.qty -= n; p.cost -= avg * n; addDay(e.t, grp(e.feeKey), -avg * n);
     }
   }
   const out = [];
@@ -78,7 +80,9 @@ export function tokenPositions(events, holdingsNow) {
       buys: p.buys, sells: p.sells, gas: p.gas, first: p.first, last: p.last,
     });
   }
-  return out.sort((a, b) => b.total - a.total);
+  const sorted = out.sort((a, b) => b.total - a.total);
+  sorted.byDay = byDay;
+  return sorted;
 }
 
 // ---------------------------------------------------------------- daily attribution
@@ -175,7 +179,7 @@ export function dailyBreakdown({ events, holdings, day0, now, perpFills, funding
     // the last day absorbs the small remainder (gas paid in stablecoins, rounding) so the days add up to the total PnL
     if (i === days.length - 1 && pnlTotal != null) { otros += pnlTotal - acc; }
     const byMarket = Object.fromEntries(Object.entries(coinBy[d] || {}).filter(([, v]) => Math.abs(v) >= 0.5).map(([c, v]) => [c, r2(v)]));
-    out[d] = { total: r2(perps.total + tok + otros + ingreso), ingreso: r2(ingreso), perps: { realized: r2(perps.realized), funding: r2(perps.funding), unrealized: r2(perps.unrealized), total: r2(perps.total), byMarket }, tokens, otros: r2(otros) };
+    out[d] = { total: r2(perps.total + tok + otros + ingreso), ingreso: r2(ingreso), perps: { realized: r2(perps.realized), funding: r2(perps.funding), unrealized: r2(perps.unrealized), total: r2(perps.total), byMarket }, tokens, otros: r2(otros), puentes: r2(bridgeBy[d] || 0) };
   });
   return out;
 }

@@ -29,6 +29,7 @@ jobs:
         run: |
           if git fetch -q --depth=1 origin estado; then git show FETCH_HEAD:state.enc.json > state.enc.json; else echo "Sin rama estado: se usa el del repo"; fi
       - name: Leer wallets y actualizar datos
+        id: collect
         run: node collector/collect.mjs
         env:
           TRACKER_PASSWORD: ${{ secrets.TRACKER_PASSWORD }}
@@ -37,6 +38,7 @@ jobs:
           HISTORY_START: ${{ vars.HISTORY_START }}
           RUN_BUDGET_MIN: '7'
       - name: Guardar el estado (rama estado, un solo commit)
+        if: steps.collect.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -46,18 +48,21 @@ jobs:
           git -c user.name="tracker-bot" -c user.email="tracker-bot@users.noreply.github.com" commit -q -m "Estado cifrado"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" estado
       - uses: actions/configure-pages@v5
+        if: steps.collect.outputs.skip != 'true'
       - uses: actions/upload-pages-artifact@v3
+        if: steps.collect.outputs.skip != 'true'
         with:
           path: docs
       # GitHub's Pages API sometimes fails for a moment ("Fetching artifact metadata failed"): retry once after 30 s.
       # If it still fails the run is not marked as failed (no email): the next run, 10 minutes later, publishes again.
       - id: deploy
+        if: steps.collect.outputs.skip != 'true'
         uses: actions/deploy-pages@v4
         continue-on-error: true
       - name: Esperar y reintentar la publicación
-        if: steps.deploy.outcome == 'failure'
+        if: steps.collect.outputs.skip != 'true' && steps.deploy.outcome == 'failure'
         run: sleep 30
       - id: deploy_retry
-        if: steps.deploy.outcome == 'failure'
+        if: steps.collect.outputs.skip != 'true' && steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
         continue-on-error: true

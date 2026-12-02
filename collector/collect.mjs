@@ -553,7 +553,9 @@ for (const p of positions) {
   const keys = Object.values(TOK).filter((t) => t.group === p.g).map((t) => t.key);
   closedMeta[p.g] = await groupMeta(p.g, keys, state.meta, []);
 }
-const positionsOut = positions.map((p) => { const m = metaOf[p.g] || closedMeta[p.g] || {}; return { ...p, name: m.name || p.g, logo: m.logo || null, chart: m.chart || null }; });
+const positionsOut = positions.map((p) => { const m = metaOf[p.g] || closedMeta[p.g] || {}; return { ...p, name: m.name || p.g, logo: m.logo || null, chart: m.chart || null, web: m.web || null, x: m.x || null, expl: m.expl || null, desc: m.desc || null, descAuto: !!m.descAuto, cat: m.cat || null }; });
+const missingClosed = positions.filter((p) => !groups[p.g] && (closedMeta[p.g]?.descAuto ?? true)).map((p) => p.g);
+if (missingClosed.length) warn(`Tokens operados sin resumen en español: ${missingClosed.join(', ')}. Completar collector/tokens-es.json`);
 if (missingDesc.length) warn(`Tokens sin resumen en español (se muestra la descripción automática): ${[...new Set(missingDesc)].join(', ')}. Completar collector/tokens-es.json`);
 
 // ------------------------------------------------------------------ history list for the page
@@ -631,13 +633,23 @@ const data = {
   capitalBruto: tranches.filter((t) => t.estado === 'recibido').reduce((a, t) => a + t.bruto, 0) + flows.filter((f) => !f.tramo).reduce((a, f) => a + f.usd, 0),
   costosEntrada: tranches.reduce((a, t) => a + (t.costosEntrada || 0), 0),
   capital: CAPITAL ? { objetivo: +CAPITAL.objetivo || null, tramos: tranches, ruta: capitalRoute() } : null,
-  positions: positionsOut, dailyBreak, perf: perfOut, risk: { ...riskOut, alerts: [] }, // no alerts on the page
+  positions: positionsOut, dailyBreak,
+  // realized only, per day: closed perps (net of fees and funding) + spot sales at their average cost + gas + bridges
+  realizedDaily: Object.fromEntries(Object.keys(dailyBreak).map((d) => { const tk = positions.byDay[d] || {}; const v = (dailyBreak[d].perps.realized || 0) + (dailyBreak[d].perps.funding || 0) + Object.values(tk).reduce((a, x) => a + x, 0) + (dailyBreak[d].puentes || 0); return [d, { total: round(v, 2), perps: round((dailyBreak[d].perps.realized || 0) + (dailyBreak[d].perps.funding || 0), 2), tokens: Object.fromEntries(Object.entries(tk).filter(([, x]) => Math.abs(x) >= 0.5).map(([g, x]) => [g, round(x, 2)])), otros: dailyBreak[d].puentes || 0 }]; })), perf: perfOut, risk: { ...riskOut, alerts: [] }, // no alerts on the page
   tokens, perpAccounts, openPerps, closedPerps: closed.slice(0, 500),
   txs, series, daily, flows: flows.map((f) => ({ ...f, usd: round(f.usd, 2) })),
   nets: Object.values(nets).map((n) => ({ net: n.net, val: n.val, tokens: [...n.tokens], perps: !!n.perps })).sort((a, b) => b.val - a.val),
   wallets: walletOut, logos: extraLogos, warnings,
   timings: timings.map((x) => ({ ...x })),
 };
+// If any balance could not be read, the NAV would be incomplete: do not publish this run (the page keeps the last good
+// data; the next run, 10 minutes later, tries again).
+const balanceFail = warnings.filter((w) => /^(Hyperliquid (precios|cuenta|spot|staking|vaults|perpDexs)|[A-Za-z ]+ saldo nativo:|[A-Za-z ]+ tokens: |Solana (saldo|tokens)|Tron saldos)/.test(w));
+if (balanceFail.length && !process.env.FORCE_PUBLISH) {
+  log(`No se publica esta actualización: no se pudieron leer algunos saldos (${balanceFail.length}). Se reintenta en la próxima.`);
+  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'skip=true\n');
+  process.exit(0);
+}
 fs.mkdirSync(OUT_DIR, { recursive: true });
 fs.writeFileSync(`${OUT_DIR}/data.json`, JSON.stringify(await encryptJSON(data, PASSWORD)));
 fs.writeFileSync(STATE_FILE, JSON.stringify(await encryptJSON(state, PASSWORD)));

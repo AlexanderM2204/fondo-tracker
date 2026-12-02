@@ -316,7 +316,7 @@ body.noscroll{overflow:hidden}
     <div class="panel"><div class="ph"><h2>PnL por activo</h2><span class="hint">realizado + no realizado, desde el día 0 · tocá una fila para ver el detalle</span></div><div id="pnlBars"></div></div>
     <div class="grid2e">
       <div class="panel"><div class="ph"><h2>Principales tenencias</h2><button class="linkbtn" type="button" data-go="tokens">Ver todas →</button></div><div class="mini" id="topHold"></div></div>
-      <div class="panel"><div class="ph"><h2>PnL diario</h2><span class="calnav"><button type="button" id="calPrev" aria-label="Mes anterior">‹</button><span class="hint" id="calMonth"></span><button type="button" id="calNext" aria-label="Mes siguiente">›</button></span></div><div class="cal" id="cal"></div><div class="hint" style="margin-top:8px">Resultado de cada día sin contar aportes ni retiros. Tocá un día para ver de dónde salió.</div></div>
+      <div class="panel"><div class="ph"><h2>PnL diario</h2><div class="seg" role="group" aria-label="Qué mostrar" id="calMode"><button data-c="total" aria-pressed="true">Total</button><button data-c="real" aria-pressed="false">Solo realizado</button></div><span class="calnav"><button type="button" id="calPrev" aria-label="Mes anterior">‹</button><span class="hint" id="calMonth"></span><button type="button" id="calNext" aria-label="Mes siguiente">›</button></span></div><div class="cal" id="cal"></div><div class="hint" style="margin-top:8px" id="calHint">Resultado de cada día sin contar aportes ni retiros. Tocá un día para ver de dónde salió.</div></div>
     </div>
   </section>
 
@@ -462,8 +462,11 @@ function renderTop(){
   document.getElementById('topHold').innerHTML=TOK.slice(0,6).map(t=>`<div class="row" data-tok="${esc(t.sym)}" tabindex="0" role="button">${tokLogo(t.sym)}<div><div>${esc(t.sym)}</div><div class="muted" style="font-size:11px">${esc(t.name)}</div></div><span class="num">${usd(t.val)}</span><span class="num ${cls(t.ch)}" style="width:62px;text-align:right">${t.ch?sgn(t.ch,2,'%'):'—'}</span></div>`).join('')||'<div class="empty-note">Sin tenencias.</div>';
 }
 
+let calMode='total';
+document.getElementById('calMode').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;calMode=b.dataset.c;document.querySelectorAll('#calMode button').forEach(x=>x.setAttribute('aria-pressed',x===b));renderCal()});
 function renderCal(){
-  const P=D.daily||{};
+  const P=calMode==='real'&&D.realizedDaily?Object.fromEntries(Object.entries(D.realizedDaily).map(([d,b])=>[d,b.total])):(D.daily||{});
+  document.getElementById('calHint').textContent=calMode==='real'?'Solo lo que se cerró o vendió cada día: perps cerrados (con fees y funding), ventas de tokens contra su costo promedio y costo de puentes. Tocá un día para ver el detalle.':'Resultado de cada día sin contar aportes ni retiros, incluyendo el cambio de valor de lo que quedó abierto. Tocá un día para ver de dónde salió.';
   const nowAR=new Date(new Date().toLocaleString('en-US',{timeZone:TZ}));
   const ref=new Date(nowAR.getFullYear(),nowAR.getMonth()+calOff,1), y=ref.getFullYear(), m=ref.getMonth();
   const first0=D.day0?new Date(new Date(D.day0).toLocaleString('en-US',{timeZone:TZ})):ref;
@@ -713,18 +716,21 @@ function posBlock(p){
 const dayLabel=d=>{const x=new Date(d+'T12:00:00Z').toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'});return x.charAt(0).toUpperCase()+x.slice(1)};
 const dayOf=t=>new Date(t).toLocaleDateString('en-CA',{timeZone:TZ});
 function openDay(d){
-  const b=D.dailyBreak?.[d]; if(!b) return;
+  if(calMode==='real'&&D.realizedDaily?.[d]){ const r=D.realizedDaily[d]; const b0=D.dailyBreak?.[d]; openDayView(d,{total:r.total,perps:{total:r.perps,realized:b0?.perps.realized||0,funding:b0?.perps.funding||0,unrealized:0,byMarket:{}},tokens:r.tokens,otros:r.otros,ingreso:0},true); return; }
+  const b=D.dailyBreak?.[d]; if(!b) return; openDayView(d,b,false);
+}
+function openDayView(d,b,real){
   lastFocus=document.activeElement;
   const toks=Object.entries(b.tokens).sort((x,y)=>Math.abs(y[1])-Math.abs(x[1]));
   const mv=D.txs.filter(x=>dayOf(x.t)===d);
-  drawer.innerHTML=`<div class="head"><div><div class="muted">${esc(dayLabel(d))}</div><h2 id="dTitle">PnL del día</h2></div><button class="close" id="dClose" aria-label="Cerrar">×</button></div>
+  drawer.innerHTML=`<div class="head"><div><div class="muted">${esc(dayLabel(d))}</div><h2 id="dTitle">${real?'PnL realizado del día':'PnL del día'}</h2></div><button class="close" id="dClose" aria-label="Cerrar">×</button></div>
   <div class="bigpnl ${cls(b.total)}">${sgn(b.total,2)} <span style="font-size:14px" class="muted">USD</span></div>
   <div><div class="subh" style="margin-top:0">De dónde salió</div>
-  <div class="brk"><span class="asset">${tokLogo('PERPS',{logo:'https://app.hyperliquid.xyz/coins/HYPE.svg'})}<span><div>Perps</div><div class="sub">realizado ${sgn(b.perps.realized,2)} · funding ${sgn(b.perps.funding,2)} · no realizado ${sgn(b.perps.unrealized,2)}</div></span></span><span class="num ${cls(b.perps.total)}">${sgn(b.perps.total,2)}</span></div>
+  <div class="brk"><span class="asset">${tokLogo('PERPS',{logo:'https://app.hyperliquid.xyz/coins/HYPE.svg'})}<span><div>Perps</div><div class="sub">${real?`cierres ${sgn(b.perps.realized,2)} · funding ${sgn(b.perps.funding,2)}`:`realizado ${sgn(b.perps.realized,2)} · funding ${sgn(b.perps.funding,2)} · no realizado ${sgn(b.perps.unrealized,2)}`}</div></span></span><span class="num ${cls(b.perps.total)}">${sgn(b.perps.total,2)}</span></div>
   ${toks.map(([g,v])=>{const p=(D.positions||[]).find(x=>x.g===g); return `<div class="brk" data-tok="${esc(g)}" style="cursor:pointer"><span class="asset">${tokLogo(g)}<span><div>${esc(g)}</div><div class="sub">${esc(p?.name||'')}</div></span></span><span class="num ${cls(v)}">${sgn(v,2)}</span></div>`}).join('')}
   ${Math.abs(b.ingreso||0)>=0.5?`<div class="brk"><span class="asset">${tokLogo('$')}<span><div>Comisiones de ingreso</div><div class="sub">comisión de la financiera y lo que quedó en BloFin</div></span></span><span class="num ${cls(b.ingreso)}">${sgn(b.ingreso,2)}</span></div>`:''}
   ${Math.abs(b.otros)>=0.5?`<div class="brk"><span class="asset">${tokLogo('·')}<span><div>Puentes y comisiones</div><div class="sub">costo de mover fondos entre redes</div></span></span><span class="num ${cls(b.otros)}">${sgn(b.otros,2)}</span></div>`:''}
-  <div class="hint" style="margin-top:8px">Tokens: cambio de valor de lo que se tenía más el resultado de lo que se compró o vendió ese día. Perps: cierres, funding y el cambio de las posiciones abiertas.</div></div>
+  <div class="hint" style="margin-top:8px">${real?'Tokens: resultado de las ventas de ese día contra su costo promedio. Perps: posiciones cerradas y funding. No incluye cambios de precio de lo que quedó abierto.':'Tokens: cambio de valor de lo que se tenía más el resultado de lo que se compró o vendió ese día. Perps: cierres, funding y el cambio de las posiciones abiertas.'}</div></div>
   <div><div class="subh" style="margin-top:4px">Movimientos del día</div>${mv.length?mv.slice(0,40).map(x=>`<div class="brk"><span class="muted num">${dt(x.t,{hour:'2-digit',minute:'2-digit'})}</span><span style="flex:1;min-width:0">${esc(x.label)} <span class="muted">${esc(x.kind==='perp'?`${x.coin} @ ${fmt(x.px,pd(x.px))}`:[...x.outs.map(([s,n])=>'−'+fmt(n,qd(n))+' '+s),...x.ins.map(([s,n])=>'+'+fmt(n,qd(n))+' '+s)].join(' · '))}</span></span><span class="num ${cls(x.pnl)}">${x.pnl?sgn(x.pnl,2):''}${x.url?` <a class="ext" style="color:var(--fg-3);text-decoration:none" href="${safeUrl(x.url)}" target="_blank" rel="noopener">↗</a>`:''}</span></div>`).join(''):'<div class="muted" style="font-size:13px">Sin movimientos: el resultado es solo por cambio de precios.</div>'}</div>`;
   drawer.hidden=false; scrim.hidden=false; document.body.classList.add('noscroll'); document.getElementById('dClose').focus();
   document.getElementById('dClose').onclick=closeTok;
@@ -736,14 +742,14 @@ document.getElementById('cal').addEventListener('keydown',e=>{if((e.key==='Enter
 const drawer=document.getElementById('drawer'), scrim=document.getElementById('scrim'); let lastFocus=null;
 function openTok(sym){
   const P=(D.positions||[]).find(x=>x.g===sym);
-  const t=TOK.find(x=>x.sym===sym)||(P?{sym,name:P.name,cat:'Posición cerrada',px:null,ch:null,val:0,avg:P.avgCost,block:'crypto',pnl:P.total,pnlPct:P.pct,desc:null,per:[],chart:P.chart,closed:true}:null); if(!t) return;
+  const t=TOK.find(x=>x.sym===sym)||(P?{sym,name:P.name,cat:(P.cat||'Cripto')+' · posición cerrada',px:null,ch:null,val:0,avg:P.avgCost,block:'crypto',pnl:P.total,pnlPct:P.pct,desc:P.desc,descAuto:P.descAuto,web:P.web,x:P.x,expl:P.expl,per:[],chart:P.chart,closed:true}:null); if(!t) return;
   lastFocus=document.activeElement;
   const mv=D.txs.filter(x=>[...x.ins,...x.outs].some(([s])=>s===sym)).slice(0,30);
   const link=(u,l)=>safeUrl(u)?`<a href="${safeUrl(u)}" target="_blank" rel="noopener">${l} ↗</a>`:'';
   drawer.innerHTML=`<div class="head">${tokLogo(sym)}<div><h2 id="dTitle">${esc(t.name)}</h2><div class="muted">${esc(sym)} · ${esc(t.cat)}</div></div><button class="close" id="dClose" aria-label="Cerrar">×</button></div>
   ${t.closed?'':`<div class="kv"><div><div class="k">Precio</div><div class="v num">${fmt(t.px,pd(t.px))} <span class="${cls(t.ch)}" style="font-size:12px">${t.ch?sgn(t.ch,2,'%'):''}</span></div></div><div><div class="k">Valor en el fondo</div><div class="v num">${usd(t.val)}</div></div><div><div class="k">Costo promedio</div><div class="v num">${t.avg!=null&&t.block!=='cash'?fmt(t.avg,pd(t.avg)):'—'}</div></div><div><div class="k">PnL total</div><div class="v num ${cls(t.pnl)}">${t.pnl!=null?`${sgn(t.pnl)} <span style="font-size:12px">(${sgn(t.pnlPct,1,'%')})</span>`:'—'}</div></div></div>`}
   ${posBlock(P)}
-  <div>${t.closed?'':`<p class="desc">${esc(t.desc||'Sin descripción.')}</p>${t.descAuto&&t.desc?'<div class="badge-auto">Descripción automática (en inglés, recortada).</div>':''}`}</div>
+  <div>${!t.desc&&t.closed?'':`<p class="desc">${esc(t.desc||'Sin descripción.')}</p>${t.descAuto&&t.desc?'<div class="badge-auto">Descripción automática (en inglés, recortada).</div>':''}`}</div>
   <div class="links">${link(t.web,'Sitio web')}${link(t.x,'X')}${link(t.chart,'Gráfico')}${link(t.expl,'Explorador')}</div>
   ${t.closed?'':`<div><div class="subh" style="margin-top:4px">Tenencia por red</div>`}${t.per.map(p=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><span class="asset" style="gap:8px">${chainBadge(p.net)} ${esc(p.net)}${p.note?` <span class="muted" style="font-size:11px">${esc(p.note)}</span>`:''}</span><span class="num">${fmt(p.qty,qd(p.qty))} · ${usd(p.val)}</span></div>`).join('')}${t.closed?'':'</div>'}
   <div><div class="subh" style="margin-top:4px">Movimientos</div>${mv.length?mv.map(x=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px"><span class="muted num">${dshort(x.t)}</span><span>${esc(x.label)}${x.url?` <a class="ext" style="color:var(--fg-3);text-decoration:none" href="${safeUrl(x.url)}" target="_blank" rel="noopener">↗</a>`:''}</span><span class="num ${x.ins.some(([s])=>s===sym)?'up':'down'}">${x.ins.some(([s])=>s===sym)?'+':'−'}${x.ins.concat(x.outs).filter(([s])=>s===sym).map(([,n])=>fmt(n,qd(n))).join('')}</span></div>`).join(''):'<div class="muted" style="font-size:13px">Sin movimientos registrados.</div>'}</div>`;
