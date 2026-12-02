@@ -1,0 +1,132 @@
+// Solana: balances (SOL, SPL Token and Token-2022) and history parsed from each transaction's balance changes.
+import { rpc, getJSON, warn, log, historyTimeLeft } from './http.mjs';
+import { reg, groupOf, PX, jupiterPrices } from './tokens.mjs';
+
+const RPC = ['https://api.mainnet-beta.solana.com', 'https://solana-rpc.publicnode.com'];
+export const SOL_MINT = 'So11111111111111111111111111111111111111112';
+const PROGRAMS = ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'];
+export const solKey = (mint) => 'Solana|' + mint;
+const TX_PER_RUN = parseInt(process.env.SOL_TX_PER_RUN || '250', 10);
+
+export async function jupiterMeta(mints, cache) {
+  for (const m of mints) {
+    if (cache[m] && cache[m].at > Date.now() - 7 * 864e5) continue;
+    try {
+      const r = await getJSON(`https://lite-api.jup.ag/tokens/v2/search?query=${m}`);
+      const t = (r || []).find((x) => x.id === m);
+      cache[m] = t ? { sym: t.symbol, name: t.name, dec: t.decimals, logo: t.icon, tags: t.tags || [], verified: !!t.isVerified, web: t.website, x: t.twitter, at: Date.now() } : { sym: m.slice(0, 4) + '…', name: 'Token desconocido', tags: [], verified: false, at: Date.now() };
+    } catch (e) { cache[m] ||= { sym: m.slice(0, 4) + '…', name: 'Token desconocido', tags: [], verified: false }; }
+  }
+}
+function regMint(m, meta) {
+  return reg(solKey(m), { net: 'Solana', mint: m, sym: meta?.sym || m.slice(0, 4) + '…', name: meta?.name || 'Token', group: groupOf(meta?.sym || m), logo: meta?.logo, jupTags: meta?.tags, verified: meta?.verified, web: meta?.web, xUrl: meta?.x, gtNet: 'solana' });
+}
+
+export async function solanaWallet(w, S, metaCache) {
+  const out = { holdings: [], events: [] };
+  const bal = {}, tokenAccounts = [];
+  try { bal[SOL_MINT] = (await rpc(RPC, 'getBalance', [w.address]))?.value / 1e9; } catch (e) { warn('Solana saldo SOL: ' + e.message); }
+  for (const p of PROGRAMS) {
+    try {
+      const r = await rpc(RPC, 'getTokenAccountsByOwner', [w.address, { programId: p }, { encoding: 'jsonParsed' }]);
+      for (const a of r?.value || []) { tokenAccounts.push(a.pubkey); const i = a.account.data.parsed.info; const q = parseFloat(i.tokenAmount.uiAmountString || '0'); if (q > 0) bal[i.mint] = (bal[i.mint] || 0) + q; }
+    } catch (e) { warn('Solana tokens: ' + e.message); }
+  }
+  const mints = Object.keys(bal);
+  const prices = await jupiterPrices(mints);
+  metaCache[SOL_MINT] ||= { sym: 'SOL', name: 'Solana', dec: 9, tags: ['verified'], verified: true };
+  await jupiterMeta(mints.filter((m) => prices[m]), metaCache);
+  for (const m of mints) {
+    const t = regMint(m, metaCache[m]);
+    const p = prices[m];
+    // spam filter: Jupiter price and (verified token or >= 5.000 USD liquidity)
+    if (p && (metaCache[m]?.verified || (p.liq ?? 0) >= 5000)) PX[t.key] = { px: p.px, ch: p.ch, src: 'jupiter', liq: p.liq };
+    out.holdings.push({ key: t.key, wallet: w.id, net: 'Solana', qty: bal[m] });
+  }
+
+  // ---- history (incremental). Deposits that go straight to a token account do not list the wallet itself,
+  // so signatures are read for the wallet AND every token account it owns or owned. Discovery is cheap
+  // (1.000 signatures per call); parsing is one call per transaction, so it runs in batches: each run parses at
+  // most SOL_TX_PER_RUN pending transactions and saves the rest for the next run.
+  S.sigs ||= {}; S.pending ||= []; S.accounts ||= {};
+  S.accounts[w.address] ||= {};
+  for (const a of tokenAccounts) S.accounts[a] ||= {};
+  const pendingSet = new Set(S.pending);
+  const add = (sig) => { if (!S.sigs[sig] && !pendingSet.has(sig)) { pendingSet.add(sig); S.pending.push(sig); } };
+  for (const [acct, st] of Object.entries(S.accounts)) {
+    try {
+      // newer than what we already know
+      let before, newest = null;
+      for (let page = 0; page < 10; page++) {
+        const r = await rpc(RPC, 'getSignaturesForAddress', [acct, { limit: 1000, ...(before ? { before } : {}), ...(st.head ? { until: st.head } : {}) }]);
+        if (!r?.length) { if (!st.head) st.done = true; break; }
+        newest ||= r[0].signature;
+        for (const x of r) if (!x.err) add(x.signature);
+        before = r[r.length - 1].signature;
+        if (!st.head) st.oldest = before;
+        if (r.length < 1000) { if (!st.head) st.done = true; break; }
+      }
+      if (newest) st.head = newest;
+      // older history not reached yet (only for accounts with very long histories)
+      while (!st.done && st.oldest && S.pending.length < 2 * TX_PER_RUN && historyTimeLeft()) {
+        const r = await rpc(RPC, 'getSignaturesForAddress', [acct, { limit: 1000, before: st.oldest }]);
+        for (const x of r || []) if (!x.err) add(x.signature);
+        if (!r?.length || r.length < 1000) st.done = true; else st.oldest = r[r.length - 1].signature;
+      }
+    } catch (e) { warn('Solana firmas: ' + e.message); }
+  }
+  let parsed = 0;
+  const seen = new Set();
+  while (S.pending.length && parsed < TX_PER_RUN && historyTimeLeft()) {
+    const sig = S.pending[0];
+    try {
+      const tx = await rpc(RPC, 'getTransaction', [sig, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }]);
+      parsed++;
+      S.pending.shift();
+      if (!tx || tx.meta?.err) { S.sigs[sig] = { t: (tx?.blockTime || 0) * 1000, ins: [], outs: [], fee: 0 }; continue; }
+      const keys = tx.transaction.message.accountKeys.map((k) => k.pubkey || k);
+      const deltas = {}, others = {};
+      for (const [list, sign] of [[tx.meta.postTokenBalances, 1], [tx.meta.preTokenBalances, -1]]) {
+        for (const b of list || []) {
+          const q = sign * parseFloat(b.uiTokenAmount.uiAmountString || '0');
+          if (b.owner === w.address) { deltas[b.mint] = (deltas[b.mint] || 0) + q; const acct = keys[b.accountIndex]; if (acct && !S.accounts[acct]) S.accounts[acct] = {}; }
+          else { const k = b.mint + '|' + b.owner; others[k] = (others[k] || 0) + q; }
+        }
+      }
+      const idx = keys.indexOf(w.address);
+      let fee = 0, cpSol = null;
+      if (idx >= 0) {
+        let d = (tx.meta.postBalances[idx] - tx.meta.preBalances[idx]) / 1e9;
+        if (idx === 0) { fee = tx.meta.fee / 1e9; d += fee; }
+        if (Math.abs(d) > 0.003) {
+          deltas[SOL_MINT] = (deltas[SOL_MINT] || 0) + d;
+          let best = 0; keys.forEach((k, i) => { if (i === idx) return; const dd = (tx.meta.postBalances[i] - tx.meta.preBalances[i]) / 1e9; if (Math.sign(dd) === -Math.sign(d) && Math.abs(dd) > best) { best = Math.abs(dd); cpSol = k; } });
+        }
+      }
+      const ins = [], outs = []; let cp = cpSol;
+      for (const [m, d] of Object.entries(deltas)) {
+        if (Math.abs(d) < 1e-9) continue;
+        (d > 0 ? ins : outs).push([m, Math.abs(d)]); seen.add(m);
+        for (const [k, q] of Object.entries(others)) if (k.startsWith(m + '|') && Math.sign(q) === -Math.sign(d) && Math.abs(Math.abs(q) - Math.abs(d)) / Math.abs(d) < 0.05) cp = k.split('|')[1];
+      }
+      S.sigs[sig] = { t: (tx.blockTime || 0) * 1000, ins, outs, fee, cp };
+    } catch (e) {
+      if (/429|rate|too many/i.test(e.message)) { warn('Solana: límite de uso del RPC; el resto se procesa en la próxima corrida'); break; }
+      S.pending.push(S.pending.shift()); // move the failing one to the back and continue
+      parsed++;
+    }
+  }
+  log(`Solana ${w.id}: ${parsed} transacciones procesadas, ${S.pending.length} pendientes, ${Object.keys(S.accounts).length} cuentas`);
+  if (S.pending.length) warn(`Solana: ${S.pending.length} transacciones antiguas pendientes; se completan en las próximas corridas`);
+  await jupiterMeta([...seen], metaCache);
+  for (const [sig, g] of Object.entries(S.sigs)) {
+    if (!g.t) continue;
+    const ins = g.ins.map(([m, a]) => [regMint(m, metaCache[m]).key, a]), outs = g.outs.map(([m, a]) => [regMint(m, metaCache[m]).key, a]);
+    if (!ins.length && !outs.length) continue;
+    // unsolicited airdrops of unverified tokens are spam
+    if (!outs.length && g.ins.every(([m]) => m !== SOL_MINT && !metaCache[m]?.verified)) continue;
+    const type = ins.length && outs.length ? 'swap' : ins.length ? 'in' : 'out';
+    out.events.push({ t: g.t, net: 'Solana', wallet: w.id, type, ins, outs, tx: sig, cp: g.cp, feeNative: g.fee, feeKey: solKey(SOL_MINT), label: type === 'swap' ? 'Swap' : type === 'in' ? 'Recibido' : 'Enviado' });
+  }
+  return out;
+}

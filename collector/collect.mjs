@@ -1,0 +1,407 @@
+// Fondo tracker collector v2. Runs hourly on GitHub Actions.
+// Reads public data for the fund's wallets and writes docs/data.json and state.enc.json, both encrypted.
+// Logs never print addresses or balances: the repository and its logs are public.
+import fs from 'node:fs';
+import { encryptJSON, decryptJSON } from './crypto.mjs';
+import { log, warn, warnings, dayKey, round, requestCount, timed, timings, rateLimited } from './lib/http.mjs';
+import { TOK, PX, HL, reg, loadHyperliquidMarkets, hlPerpPx, hlSpotPx, useHistoryCache, ensureHistory, pxAt, hasHistory, isStableGroup, jupiterPrices } from './lib/tokens.mjs';
+import { hyperliquidWallet, closedPositions, hlTokenKey } from './lib/hyperliquid.mjs';
+import { CHAINS, EXPLORERS, evmBalances, evmHistory } from './lib/evm.mjs';
+import { solanaWallet, solKey, SOL_MINT } from './lib/solana.mjs';
+import { groupMeta, MANUAL_TOKENS } from './lib/meta.mjs';
+
+const PASSWORD = process.env.TRACKER_PASSWORD;
+const WALLETS = JSON.parse(process.env.WALLETS_JSON || '[]');
+const OUT_DIR = process.env.OUT_DIR || 'docs';
+const STATE_FILE = process.env.STATE_FILE || 'state.enc.json';
+if (!PASSWORD || !WALLETS.length) { console.error('Faltan TRACKER_PASSWORD o WALLETS_JSON'); process.exit(1); }
+const T0 = Date.now();
+const AJUSTES = fs.existsSync(new URL('./ajustes.json', import.meta.url)) ? JSON.parse(fs.readFileSync(new URL('./ajustes.json', import.meta.url), 'utf8')) : {};
+
+// ------------------------------------------------------------------ state
+let state = {};
+if (fs.existsSync(STATE_FILE)) {
+  try { state = await decryptJSON(JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')), PASSWORD); }
+  catch { warn('No se pudo leer el estado anterior; se empieza de cero'); }
+}
+if (state.v !== 2) state = { v: 2 };
+state.startMs ||= Date.parse(process.env.HISTORY_START || AJUSTES.inicio || '2026-11-01T00:00:00Z');
+state.hourly ||= []; state.hl ||= {}; state.evm ||= {}; state.sol ||= {}; state.meta ||= {}; state.px ||= {}; state.solMeta ||= {};
+useHistoryCache(state.px);
+
+const fundAddrs = new Set(WALLETS.map((w) => w.address.toLowerCase()));
+const evmWallets = WALLETS.filter((w) => w.type === 'evm');
+const holdings = [], events = [], perpAccounts = [], openPerps = [], hlSeries = {}, fills = [], funding = [];
+
+// ------------------------------------------------------------------ collect
+await timed('Hyperliquid · mercados', () => loadHyperliquidMarkets());
+const nativePx = (sym) => hlPerpPx(sym) || hlSpotPx(sym);
+
+for (const w of evmWallets) {
+  try {
+    const r = await timed(`Hyperliquid · wallet ${w.id}`, () => hyperliquidWallet(w, state.hl, fundAddrs));
+    holdings.push(...r.holdings); events.push(...r.events); perpAccounts.push(...r.perpAccounts); openPerps.push(...r.open);
+    fills.push(...r.fills); funding.push(...r.funding);
+    if (r.series.some(([, v]) => v > 0)) hlSeries[w.id] = r.series;
+    if (r.checksum && r.checksum.hl > 1) {
+      const diff = Math.abs(r.checksum.ours / r.checksum.hl - 1);
+      if (diff > 0.01) warn(`Hyperliquid (${w.label}): la suma de spot y perps difiere ${round(diff * 100, 1)}% del valor de cuenta que informa Hyperliquid`);
+    }
+    log(`Hyperliquid ${w.id}: ${r.holdings.length} tenencias, ${r.open.length} posiciones abiertas`);
+  } catch (e) { warn(`Hyperliquid ${w.label}: ${e.message}`); }
+}
+
+const chainSources = {};
+for (const c of CHAINS) {
+  const S = (state.evm[c.net] ||= {});
+  try {
+    // history first: it discovers the tokens the wallets touched (needed on chains without a token list)
+    const h = await timed(`${c.net} · historial`, () => evmHistory(c, evmWallets, S, { startMs: state.startMs }));
+    events.push(...h.events);
+    const rows = await timed(`${c.net} · saldos`, () => evmBalances(c, evmWallets, S, nativePx));
+    holdings.push(...rows);
+    chainSources[c.net] = { source: h.source, complete: h.complete };
+    log(`${c.net}: ${rows.length} saldos, ${h.events.length} movimientos (${h.source})`);
+  } catch (e) { warn(`${c.net}: ${e.message}`); chainSources[c.net] = { source: 'error', complete: false }; }
+}
+
+for (const w of WALLETS.filter((x) => x.type === 'solana')) {
+  try {
+    const r = await timed(`Solana · wallet ${w.id}`, () => solanaWallet(w, (state.sol[w.id] ||= {}), state.solMeta));
+    holdings.push(...r.holdings); events.push(...r.events);
+    chainSources.Solana = { source: 'rpc', complete: true };
+  } catch (e) { warn(`Solana ${w.label}: ${e.message}`); }
+}
+
+// prices for any token that appears in history but not in balances (needed to value past moves)
+{
+  const sol = [...new Set(events.flatMap((e) => [...e.ins, ...e.outs]).map(([k]) => k).filter((k) => k.startsWith('Solana|') && !PX[k]))].map((k) => k.split('|')[1]);
+  if (sol.length) { const p = await jupiterPrices(sol); for (const [m, v] of Object.entries(p)) PX[solKey(m)] ||= { px: v.px, ch: v.ch, src: 'jupiter', liq: v.liq }; }
+  for (const c of CHAINS) {
+    const keys = [...new Set(events.filter((e) => e.net === c.net).flatMap((e) => [...e.ins, ...e.outs]).map(([k]) => k).filter((k) => !PX[k] && !k.endsWith('|native')))];
+    if (keys.length) { const { priceKeys } = await import('./lib/evm.mjs'); await priceKeys(c, keys); }
+  }
+  for (const k of Object.keys(TOK)) if (k.endsWith('|native') && !PX[k]) { const p = nativePx(TOK[k].group); if (p) PX[k] = p; }
+  if (TOK[solKey(SOL_MINT)] && !PX[solKey(SOL_MINT)]) { const p = nativePx('SOL'); if (p) PX[solKey(SOL_MINT)] = p; }
+}
+
+// Lookalike tokens: when two contracts on the same network share a symbol, only the most liquid one keeps it
+// (others show as SYMBOL·addr), so a fake "MONTRA" never merges into the real one.
+{
+  const bySym = {};
+  for (const t of Object.values(TOK)) if (t.addr || t.mint) (bySym[`${t.net}|${t.group}`] ||= []).push(t);
+  for (const list of Object.values(bySym)) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => (PX[b.key]?.liq ?? (PX[b.key] ? 1 : 0)) - (PX[a.key]?.liq ?? (PX[a.key] ? 1 : 0)) || (b.listed ? 1 : 0) - (a.listed ? 1 : 0));
+    for (const t of list.slice(1)) { const id = String(t.addr || t.mint); t.group = `${t.group}·${id.replace(/^0x/, '').slice(0, 4)}`; t.lookalike = true; }
+  }
+}
+
+// Stablecoins with a market price within 3% of 1 are valued at exactly 1 (thin DEX pools drift a few bps).
+for (const [k, p] of Object.entries(PX)) { const t = TOK[k]; if (t && isStableGroup(t.group) && !t.lookalike && p?.px && Math.abs(p.px - 1) < 0.03) PX[k] = { ...p, px: 1, ch: 0 }; }
+
+// ------------------------------------------------------------------ holdings (spam filter: price required, value >= 1 USD)
+const H = [];
+for (const h of holdings) {
+  const p = PX[h.key]; if (!p?.px) continue;
+  const val = h.qty * p.px; if (!(val >= 1)) continue;
+  H.push({ ...h, px: p.px, ch: p.ch, val });
+}
+const perpTotal = perpAccounts.reduce((a, x) => a + x.accountValue, 0);
+const NAV = H.reduce((a, h) => a + h.val, 0) + perpTotal;
+log(`Tenencias valuadas: ${H.length}`);
+
+// ------------------------------------------------------------------ historical prices
+const firstT = Math.min(Date.now(), ...events.map((e) => e.t).filter(Boolean));
+const histFrom = Math.max(state.startMs, firstT) - 6 * 3600e3;
+const keysNeeded = new Set([...H.map((h) => h.key), ...events.flatMap((e) => [...e.ins, ...e.outs].map(([k]) => k)), ...events.filter((e) => e.feeKey).map((e) => e.feeKey)]);
+await timed('Precios históricos', async () => { for (const k of keysNeeded) { try { await ensureHistory(k, histFrom); } catch (e) { warn(`Precio histórico ${TOK[k]?.sym}: ${e.message}`); } } });
+
+// prices implied by the fund's own swaps, for tokens without a price history source
+for (const e of events) {
+  if (e.type !== 'swap') continue;
+  const known = (legs) => legs.every(([k]) => hasHistory(k));
+  const value = (legs) => legs.reduce((a, [k, q]) => a + q * (pxAt(k, e.t) || 0), 0);
+  for (const [a, b] of [[e.ins, e.outs], [e.outs, e.ins]]) {
+    if (b.length && known(b) && a.length === 1 && !hasHistory(a[0][0])) { const v = value(b); if (v > 0) (TOK[a[0][0]].implied ||= []).push([e.t, v / a[0][1]]); }
+  }
+}
+const usdOf = (legs, t) => legs.reduce((a, [k, q]) => a + q * (pxAt(k, t) || 0), 0);
+
+// ------------------------------------------------------------------ unseen moves (balances that history does not explain)
+const keyOf = (e, k) => `${e.net}|${e.wallet}|${k}`;
+{
+  const cur = {};
+  for (const h of holdings) if (h.net !== 'Hyperliquid') cur[`${h.net}|${h.wallet}|${h.key}`] = (cur[`${h.net}|${h.wallet}|${h.key}`] || 0) + h.qty;
+  const byPos = {};
+  for (const e of events) {
+    if (e.net === 'Hyperliquid') continue;
+    for (const [k, q] of e.ins) (byPos[keyOf(e, k)] ||= []).push([e.t, q, e]);
+    for (const [k, q] of e.outs) (byPos[keyOf(e, k)] ||= []).push([e.t, -q, e]);
+    if (e.feeNative && e.feeKey) (byPos[keyOf(e, e.feeKey)] ||= []).push([e.t, -e.feeNative, e]);
+  }
+  for (const pos of new Set([...Object.keys(cur), ...Object.keys(byPos)])) {
+    const [net, wallet, ...rest] = pos.split('|'); const key = rest.join('|');
+    const px = PX[key]?.px || 0;
+    const list = (byPos[pos] || []).sort((a, b) => a[0] - b[0]);
+    let bal = 0;
+    for (const [t, q, e] of list) {
+      if (q < 0 && bal + q < -1e-9 && (-(bal + q)) * px >= 1) {
+        const miss = -(bal + q);
+        events.push({ t: t - 1000, net, wallet, type: 'in', ins: [[key, miss]], outs: [], tx: null, cp: null, inferred: true, label: 'Entrada no rastreada' });
+        bal += miss;
+      }
+      bal = Math.max(0, bal + q);
+    }
+    const left = (cur[pos] || 0) - bal;
+    if (Math.abs(left) * px >= 1) {
+      if (left > 0) events.push({ t: list.length ? Math.min(state.startMs, list[0][0] - 1000) : state.startMs, net, wallet, type: 'in', ins: [[key, left]], outs: [], tx: null, inferred: true, initial: true, label: 'Saldo inicial' });
+      else events.push({ t: Date.now() - 60e3, net, wallet, type: 'out', outs: [[key, -left]], ins: [], tx: null, inferred: true, label: 'Salida no rastreada' });
+    }
+  }
+}
+
+// Day 0 = first real move into the fund (or first Hyperliquid balance). Inferred opening balances are placed there.
+const DAY0 = Math.min(...[...events.filter((e) => !e.inferred && !e.initial && (e.type === 'in' || e.type === 'swap') && e.t > 0 && e.ins.some(([k]) => PX[k])).map((e) => e.t), ...Object.values(hlSeries).map((s) => (s.find(([, v]) => v > 0) || [Date.now()])[0])], Date.now());
+for (const e of events) if (e.initial && e.t < DAY0) e.t = DAY0 - 1000;
+
+// ------------------------------------------------------------------ value events, classify flows
+for (const e of events) {
+  e.usdIn = usdOf(e.ins, e.t); e.usdOut = usdOf(e.outs, e.t);
+  if (e.usd == null) e.usd = e.type === 'in' ? e.usdIn : e.type === 'out' ? e.usdOut : Math.max(e.usdIn, e.usdOut);
+  if (e.feeNative && e.feeKey) e.feeUsd = (e.feeUsd || 0) + e.feeNative * (pxAt(e.feeKey, e.t) || 0);
+  if ((e.type === 'in' || e.type === 'out') && e.cp && fundAddrs.has(String(e.cp).toLowerCase())) e.internal = true;
+  const adj = e.tx && AJUSTES.movimientos?.[e.tx];
+  if (adj === 'interno') e.internal = true;
+  if (adj === 'aporte' || adj === 'retiro') { e.internal = false; e.forced = true; }
+  if (adj === 'ignorar') e.ignored = true;
+}
+// Pair moves between the fund's own wallets and venues (bridges): an exit and an entry of similar value
+// within 48 h are internal. Unmatched entries/exits are contributions/withdrawals.
+{
+  const outs = events.filter((e) => e.type === 'out' && !e.ignored && !e.forced && e.usd >= 1).sort((a, b) => a.t - b.t);
+  const ins = events.filter((e) => e.type === 'in' && !e.internal && !e.income && !e.ignored && !e.forced && e.usd >= 1).sort((a, b) => a.t - b.t);
+  for (const i of ins) {
+    let best = null;
+    for (const o of outs) {
+      if (o.matched || (o.net === i.net && o.wallet === i.wallet)) continue;
+      if (o.t > i.t + 120e3 || o.t < i.t - 48 * 3600e3) continue; // the exit comes first (2 min tolerance for clocks)
+      const diff = Math.abs(o.usd - i.usd), gap = Math.abs(i.t - o.t);
+      if (diff <= Math.max(3, 0.03 * o.usd) && (!best || gap < best.gap)) best = { o, diff, gap };
+    }
+    if (best) { best.o.matched = i.matched = true; best.o.internal = i.internal = true; i.pair = best.o.net; best.o.pair = i.net; }
+  }
+}
+const flows = events.filter((e) => (e.type === 'in' || e.type === 'out') && !e.internal && !e.income && !e.ignored && e.usd >= 1)
+  .map((e) => ({ t: e.t, usd: e.type === 'in' ? e.usd : -e.usd, net: e.net, wallet: e.wallet, label: e.label, inferred: !!e.inferred }))
+  .concat((AJUSTES.aportes || []).map((a) => ({ t: Date.parse(a.fecha), usd: +a.usd, net: a.red || 'Manual', wallet: null, label: a.nota || 'Ajuste manual', inferred: false })))
+  .sort((a, b) => a.t - b.t);
+for (const e of events) if ((e.type === 'in' || e.type === 'out') && !e.internal && !e.income && !e.ignored && e.usd >= 1) e.flow = e.type === 'in' ? 'aporte' : 'retiro';
+const APORTES = flows.reduce((a, f) => a + f.usd, 0);
+const aportesUntil = (t) => flows.reduce((a, f) => a + (f.t <= t ? f.usd : 0), 0);
+
+// ------------------------------------------------------------------ cost basis (per symbol group, all networks)
+const cost = {}; // group -> { qty, cost, buys }
+{
+  const ordered = events.filter((e) => !e.ignored).sort((a, b) => a.t - b.t);
+  const C = (g) => (cost[g] ||= { qty: 0, cost: 0, buys: 0 });
+  for (const e of ordered) {
+    if (e.type === 'perp') continue;
+    const isSwap = e.type === 'swap';
+    if (!isSwap && e.internal) continue;
+    const paid = isSwap ? e.usdOut || e.usdIn : null;
+    const inVal = e.usdIn || 1;
+    for (const [k, q] of e.ins) {
+      const g = TOK[k]?.group; if (!g || isStableGroup(g)) continue;
+      const c = C(g);
+      const v = isSwap ? paid * ((q * (pxAt(k, e.t) || 0)) / inVal || 1 / e.ins.length) : q * (pxAt(k, e.t) || 0);
+      c.qty += q; c.cost += v; if (isSwap) c.buys++;
+    }
+    for (const [k, q] of e.outs) {
+      const g = TOK[k]?.group; if (!g || isStableGroup(g)) continue;
+      const c = C(g); if (c.qty <= 0) continue;
+      const avg = c.cost / c.qty, sold = Math.min(q, c.qty);
+      c.qty -= sold; c.cost -= avg * sold;
+    }
+  }
+}
+
+// ------------------------------------------------------------------ perps
+const levSeen = Object.assign({}, ...Object.values(state.hl).map((s) => s.lev || {}));
+const { closed, openSince } = closedPositions(fills.sort((a, b) => a.t - b.t), funding, levSeen);
+for (const p of openPerps) p.since = openSince[p.coin]?.open || null;
+const perpFees = fills.filter((f) => !(f.coin.startsWith('@') || f.coin.includes('/'))).reduce((a, f) => a + f.fee, 0);
+const perpClosedPnl = fills.filter((f) => !(f.coin.startsWith('@') || f.coin.includes('/'))).reduce((a, f) => a + f.cpnl, 0);
+const fundingTotal = funding.reduce((a, f) => a + f.usdc, 0);
+const unreal = openPerps.reduce((a, p) => a + p.pnl, 0);
+const realized = perpClosedPnl - perpFees + fundingTotal;
+
+// ------------------------------------------------------------------ NAV history
+const now = Date.now();
+const navNow = round(NAV, 2);
+state.hourly = state.hourly.filter(([t]) => t > state.startMs);
+if (NAV > 0) { const last = state.hourly[state.hourly.length - 1]; if (!last || now - last[0] > 40 * 60e3) state.hourly.push([now, navNow]); else last[1] = navNow; }
+{
+  // reconstruct non-Hyperliquid balances backwards from today's, and value them with historical prices
+  const curPos = {};
+  for (const h of holdings) if (h.net !== 'Hyperliquid') curPos[`${h.net}|${h.wallet}|${h.key}`] = (curPos[`${h.net}|${h.wallet}|${h.key}`] || 0) + h.qty;
+  const deltas = [];
+  for (const e of events) {
+    if (e.net === 'Hyperliquid' || e.ignored) continue;
+    for (const [k, q] of e.ins) deltas.push([e.t, keyOf(e, k), q]);
+    for (const [k, q] of e.outs) deltas.push([e.t, keyOf(e, k), -q]);
+    if (e.feeNative && e.feeKey) deltas.push([e.t, keyOf(e, e.feeKey), -e.feeNative]);
+  }
+  deltas.sort((a, b) => b[0] - a[0]);
+  const hlFlows = events.filter((e) => e.net === 'Hyperliquid' && (e.type === 'in' || e.type === 'out') && !e.ignored && !e.income).map((e) => ({ w: e.wallet, t: e.t, usd: (e.type === 'in' ? 1 : -1) * (e.usd || 0) }));
+  const day0 = DAY0;
+  const grid = [];
+  const fine = now - 45 * 864e5;
+  const hourly8 = now - 8 * 864e5; // hourly for the last 8 days (exact 24h / 7d changes), 4 h up to 45 days, daily before
+  for (let t = Math.ceil(day0 / 3600e3) * 3600e3; t < now; t += t < fine ? 864e5 : t < hourly8 ? 4 * 3600e3 : 3600e3) grid.push(t);
+  const firstHourly = state.hourly.length > 1 ? state.hourly[0][0] : now;
+  const pos = { ...curPos }; let di = 0;
+  const recon = [];
+  for (let gi = grid.length - 1; gi >= 0; gi--) {
+    const t = grid[gi];
+    while (di < deltas.length && deltas[di][0] > t) { const [, p, q] = deltas[di++]; pos[p] = (pos[p] || 0) - q; }
+    let v = 0;
+    for (const [p, q] of Object.entries(pos)) { if (q <= 1e-12) continue; const key = p.split('|').slice(2).join('|'); v += q * (pxAt(key, t) || 0); }
+    for (const [wid, s] of Object.entries(hlSeries)) {
+      // Hyperliquid's own account value history is coarse (hours apart): take the last point and add the
+      // deposits/withdrawals made since then, so a deposit shows up when it happens.
+      let last = 0, lt = 0; for (const [ts, y] of s) { if (ts <= t) { last = y; lt = ts; } else break; }
+      const fl = hlFlows.filter((f) => f.w === wid && f.t > lt && f.t <= t).reduce((a, f) => a + f.usd, 0);
+      v += Math.max(0, last + fl);
+    }
+    if (gi === grid.length - 1 && process.env.DEBUG_PLAIN) {
+      const parts = {};
+      for (const [p, q] of Object.entries(pos)) { if (q <= 1e-12) continue; const key = p.split('|').slice(2).join('|'); parts[p] = [q, pxAt(key, t)]; }
+      globalThis.__reconDebug = { t, v, parts };
+    }
+    recon.push([t, round(v, 2)]);
+  }
+  recon.reverse();
+  state.series = recon.filter(([t]) => t < firstHourly - 30 * 60e3).concat(state.hourly).filter(([t]) => t >= day0 - 3600e3);
+  state.day0 = day0;
+}
+const series = state.series.map(([t, v]) => [t, v, round(aportesUntil(t), 2)]);
+const navAt = (t) => { let v = null; for (const [ts, y] of series) { if (ts <= t) v = y; else break; } return v; };
+const perf = (ms) => { const t = now - ms, v0 = navAt(t); if (v0 == null) return null; const fl = flows.filter((f) => f.t > t).reduce((a, f) => a + f.usd, 0); const d = NAV - v0 - fl; return { usd: round(d, 2), pct: v0 > 0 ? round(d / v0 * 100, 3) : null }; };
+const daily = {};
+{
+  const ends = {};
+  for (const [t, v] of series) ends[dayKey(t)] = v;
+  const days = Object.keys(ends).sort();
+  for (let i = 1; i < days.length; i++) {
+    const d = days[i], fl = flows.filter((f) => dayKey(f.t) === d).reduce((a, f) => a + f.usd, 0);
+    daily[d] = round(ends[d] - ends[days[i - 1]] - fl, 2);
+  }
+  if (days.length) { const d = days[0], fl = flows.filter((f) => dayKey(f.t) === d).reduce((a, f) => a + f.usd, 0); daily[d] = round(ends[d] - fl, 2); }
+}
+
+// ------------------------------------------------------------------ tokens (aggregated by symbol group)
+const BLOCK_STOCK = /xstock|tokenized stock|stock token|ondo global markets|\(ondo tokenized\)|backed .* stock/i;
+function blockOf(g, t, man) {
+  if (man?.block) return man.block;
+  if (isStableGroup(g)) return 'cash';
+  if (BLOCK_STOCK.test(t?.name || '') || (t?.jupTags || []).some((x) => /stock|xstock|tokenized/i.test(x))) return 'stocks';
+  if (t?.net === 'Robinhood Chain' && /stock|tokenized/i.test(t?.name || '')) return 'stocks';
+  return 'crypto';
+}
+const groups = {};
+for (const h of H) { const g = TOK[h.key].group; (groups[g] ||= []).push(h); }
+const missingDesc = [];
+const tokens = [];
+const metaOf = {};
+await timed('Metadatos de tokens', async () => { for (const [g, rows] of Object.entries(groups)) metaOf[g] = await groupMeta(g, [...new Set(rows.map((r) => r.key))], state.meta, missingDesc); });
+for (const [g, rows] of Object.entries(groups)) {
+  const m = metaOf[g];
+  const qty = rows.reduce((a, r) => a + r.qty, 0), val = rows.reduce((a, r) => a + r.val, 0);
+  const main = rows.slice().sort((a, b) => b.val - a.val)[0];
+  const c = cost[g];
+  const avg = c && c.qty > 0 && c.cost > 0 ? c.cost / c.qty : null;
+  const block = blockOf(g, TOK[main.key], MANUAL_TOKENS[g]);
+  const pnl = avg != null && block !== 'cash' ? (main.px - avg) * qty : null;
+  tokens.push({
+    g, sym: g, name: m.name, cat: m.cat || ({ cash: 'Stablecoin', stocks: 'Acción tokenizada', crypto: 'Cripto' })[block], block,
+    logo: m.logo, web: m.web, x: m.x, chart: m.chart, expl: m.expl, desc: m.desc, descAuto: m.descAuto,
+    px: main.px, ch: main.ch, qty, val, avg, pnl, pnlPct: pnl != null ? pnl / (avg * qty) * 100 : null,
+    per: rows.map((r) => ({ net: r.net, wallet: r.wallet, qty: r.qty, val: r.val, note: r.note || null })).sort((a, b) => b.val - a.val),
+  });
+}
+tokens.sort((a, b) => b.val - a.val);
+if (missingDesc.length) warn(`Tokens sin resumen en español (se muestra la descripción automática): ${[...new Set(missingDesc)].join(', ')}. Completar collector/tokens-es.json`);
+
+// ------------------------------------------------------------------ history list for the page
+const symOf = (k) => TOK[k]?.group || TOK[k]?.sym || '?';
+const tokLogo = Object.fromEntries(tokens.map((t) => [t.g, t.logo]));
+const extraLogos = {};
+for (const k of new Set(events.flatMap((e) => [...e.ins, ...e.outs]).map(([k]) => k))) {
+  const g = symOf(k); if (tokLogo[g] || extraLogos[g]) continue;
+  const t = TOK[k]; extraLogos[g] = t?.logo || t?.logoList || state.meta[`gt:${t?.gtNet}:${t?.addr}`]?.logo || (t?.hlName && state.meta['hlsvg:' + t.hlName]) || null;
+}
+const txUrl = (e) => {
+  if (!e.tx) return null;
+  if (e.net === 'Hyperliquid') return `https://app.hyperliquid.xyz/explorer/tx/${e.tx}`;
+  if (e.net === 'Solana') return `https://solscan.io/tx/${e.tx}`;
+  return EXPLORERS[e.net] ? `${EXPLORERS[e.net]}/tx/${e.tx}` : null;
+};
+const DIR_ES = { 'Open Long': 'Abrir long', 'Open Short': 'Abrir short', 'Close Long': 'Cerrar long', 'Close Short': 'Cerrar short', 'Long > Short': 'Long → short', 'Short > Long': 'Short → long', 'Liquidated Isolated Long': 'Liquidación long', 'Liquidated Isolated Short': 'Liquidación short', 'Liquidated Cross Long': 'Liquidación long', 'Liquidated Cross Short': 'Liquidación short' };
+const txs = events.filter((e) => !e.ignored && !(e.type !== 'perp' && (e.usd || 0) < 0.5 && !e.ins.concat(e.outs).some(([k]) => PX[k])))
+  .sort((a, b) => b.t - a.t).slice(0, 4000)
+  .map((e) => {
+    const legs = (l) => l.map(([k, q]) => [symOf(k), round(q, 8)]);
+    let kind = e.type, label = e.label;
+    if (e.type === 'perp') label = DIR_ES[e.dir] || e.dir;
+    else if (e.type === 'in') { kind = 'in'; label = e.internal ? (e.pair ? `Interno · desde ${e.pair}` : 'Movimiento interno') : e.income ? 'Recompensa' : e.inferred ? e.label : e.flow ? 'Aporte' : 'Recibido'; }
+    else if (e.type === 'out') { kind = 'out'; label = e.internal ? (e.pair ? `Interno · a ${e.pair}` : e.bridge ? `Interno · a ${e.bridge}` : 'Movimiento interno') : e.inferred ? e.label : e.flow ? 'Retiro' : 'Enviado'; }
+    return {
+      t: e.t, net: e.net, w: e.wallet, kind, label, internal: !!e.internal, flow: e.flow || null,
+      ins: legs(e.ins), outs: legs(e.outs), coin: e.coin ? (e.coin.includes(':') ? e.coin.split(':')[1] : e.coin) : null, venue: e.venue || null,
+      sz: e.sz ? round(e.sz, 6) : null, px: e.px ? round(e.px, 6) : null, pnl: e.pnl ? round(e.pnl, 2) : null,
+      fee: e.feeUsd ? round(e.feeUsd, 4) : null, usd: e.usd ? round(e.usd, 2) : null, url: txUrl(e), inferred: !!e.inferred,
+      logo: e.coin ? `https://app.hyperliquid.xyz/coins/${e.coin}.svg` : null,
+    };
+  });
+
+// ------------------------------------------------------------------ networks and wallets
+const nets = {};
+for (const h of H) { const n = (nets[h.net] ||= { net: h.net, val: 0, tokens: new Set() }); n.val += h.val; n.tokens.add(TOK[h.key].group); }
+if (perpTotal) { const n = (nets.Hyperliquid ||= { net: 'Hyperliquid', val: 0, tokens: new Set() }); n.val += perpTotal; n.perps = true; }
+const walletOut = WALLETS.map((w) => {
+  const mine = H.filter((h) => h.wallet === w.id), pa = perpAccounts.filter((p) => p.wallet === w.id);
+  const val = mine.reduce((a, h) => a + h.val, 0) + pa.reduce((a, p) => a + p.accountValue, 0);
+  const byNet = {}; for (const h of mine) byNet[h.net] = (byNet[h.net] || 0) + h.val; for (const p of pa) byNet.Hyperliquid = (byNet.Hyperliquid || 0) + p.accountValue;
+  const top = Object.entries(byNet).sort((a, b) => b[1] - a[1])[0]?.[0];
+  const link = w.type === 'solana' ? `https://solscan.io/account/${w.address}` : byNet.Hyperliquid || !top ? `https://app.hyperliquid.xyz/explorer/address/${w.address}` : `${EXPLORERS[top]}/address/${w.address}`;
+  return { id: w.id, label: w.label, address: w.address, type: w.type, val, nets: Object.keys(byNet).sort((a, b) => byNet[b] - byNet[a]), link };
+});
+for (const [n, s] of Object.entries(chainSources)) if (!s.complete && nets[n]) warn(`${n}: el historial puede estar incompleto (fuente: ${s.source})`);
+if (chainSources.Base?.source === 'none+walk' || chainSources.Base?.source === 'walk') {}
+for (const n of ['BSC', 'Ethereum', 'Base']) if (nets[n] && chainSources[n]?.source && !/blockscout|walk/.test(chainSources[n].source)) warn(`${n}: sin fuente pública de historial; se muestran saldos, no movimientos`);
+
+// ------------------------------------------------------------------ output
+const byBlock = { stocks: 0, crypto: 0, perps: perpTotal, cash: 0 };
+for (const t of tokens) byBlock[t.block] = (byBlock[t.block] || 0) + t.val;
+const winners = closed.filter((p) => p.net > 0).length;
+const data = {
+  v: 2, updatedAt: now, day0: state.day0,
+  nav: NAV, byBlock, aportes: APORTES, pnl: NAV - APORTES,
+  d24: perf(864e5), d7: perf(7 * 864e5),
+  perpStats: { realized, unreal, fees: perpFees, funding: fundingTotal, closedPnl: perpClosedPnl, wins: winners, closedCount: closed.length },
+  tokens, perpAccounts, openPerps, closedPerps: closed.slice(0, 500),
+  txs, series, daily, flows: flows.map((f) => ({ ...f, usd: round(f.usd, 2) })),
+  nets: Object.values(nets).map((n) => ({ net: n.net, val: n.val, tokens: [...n.tokens], perps: !!n.perps })).sort((a, b) => b.val - a.val),
+  wallets: walletOut, logos: extraLogos, warnings,
+  timings: timings.map((x) => ({ ...x })),
+};
+fs.mkdirSync(OUT_DIR, { recursive: true });
+fs.writeFileSync(`${OUT_DIR}/data.json`, JSON.stringify(await encryptJSON(data, PASSWORD)));
+fs.writeFileSync(STATE_FILE, JSON.stringify(await encryptJSON(state, PASSWORD)));
+// Plain-text debug copy: local only, never inside the repository and never on CI.
+if (process.env.DEBUG_PLAIN && !process.env.CI && !process.env.GITHUB_ACTIONS && !new URL('file://' + process.env.DEBUG_PLAIN).pathname.startsWith(process.cwd())) fs.writeFileSync(process.env.DEBUG_PLAIN, JSON.stringify({ recon: globalThis.__reconDebug, data, events: events.map((e) => ({ ...e, ins: e.ins.map(([k, q]) => [k, q]), outs: e.outs })) }, null, 1));
+log('Tiempo por fuente:');
+for (const x of timings) log(`  ${x.name.padEnd(28)} ${(x.ms / 1000).toFixed(1).padStart(6)} s  ${String(x.req).padStart(5)} pedidos`);
+if (Object.keys(rateLimited).length) log('Respuestas 429 (se reintentó con espera): ' + Object.entries(rateLimited).map(([h, n]) => `${h} ${n}`).join(', '));
+log(`Listo en ${Math.round((Date.now() - T0) / 1000)} s: ${tokens.length} tokens, ${openPerps.length} posiciones abiertas, ${closed.length} cerradas, ${txs.length} movimientos, ${warnings.length} avisos, ${requestCount} pedidos`);

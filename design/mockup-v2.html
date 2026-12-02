@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fondo Alex · Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: terminal-style dark dashboard with tabs (Resumen, Tokens, Perps, Historial, Redes) and a token detail drawer */
+:root{
+  color-scheme:dark;
+  --bg:#0B1A17; --panel:#10241F; --panel-2:#143029; --line:#1F3B34; --line-2:#2C4C43;
+  --fg:#EAF2EC; --fg-2:#A9BDB3; --fg-3:#73897F;
+  --accent:#C5E89A; --accent-ink:#0B1A17;
+  --up:#3BCB6B; --down:#F06A6A;
+  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:14px}
+[hidden]{display:none!important}
+a{color:inherit}
+.wrap{max-width:1320px;margin:0 auto;padding-block:18px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:16px}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.up{color:var(--up)} .down{color:var(--down)} .muted{color:var(--fg-3)}
+.demo{background:#2A2410;border:1px solid #5A4A14;color:#F2D27A;border-radius:8px;padding:8px 12px;font-size:12.5px}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.brand{display:flex;align-items:center;gap:12px}
+.logo{width:34px;height:34px;border-radius:9px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font-weight:700;font-size:15px}
+.brand h1{font-size:18px;margin:0;font-weight:600}
+.brand p{margin:2px 0 0;color:var(--fg-3);font-size:12px}
+.meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.chip{border:1px solid var(--line);background:var(--panel);color:var(--fg-2);border-radius:999px;padding:5px 10px;font-size:12px;display:inline-flex;gap:6px;align-items:center}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--up);box-shadow:0 0 0 3px rgba(59,203,107,.18)}
+nav.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow-x:auto}
+nav.tabs button{all:unset;cursor:pointer;padding:10px 14px;color:var(--fg-2);font-weight:500;border-bottom:2px solid transparent;white-space:nowrap}
+nav.tabs button[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--accent)}
+nav.tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:0}
+.kpi .lbl{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-3)}
+.kpi .val{font-size:22px;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi .sub{font-size:12px;margin-top:4px;color:var(--fg-2)}
+.kpi.hero{background:var(--panel-2);border-color:var(--line-2)}
+.kpi.hero .val{font-size:28px}
+.grid2{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px}
+.grid2e{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.ph{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.ph h2{font-size:14px;font-weight:600;margin:0}
+.hint{font-size:12px;color:var(--fg-3)}
+.seg{display:inline-flex;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:2px}
+.seg button{all:unset;cursor:pointer;font-size:12px;color:var(--fg-2);padding:5px 10px;border-radius:6px}
+.seg button[aria-pressed="true"]{background:var(--panel-2);color:var(--fg)}
+.seg button:focus-visible,.filters button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.chart{position:relative}
+.chart svg{display:block;width:100%;height:320px}
+.tip{position:absolute;pointer-events:none;background:#06110F;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12px;white-space:nowrap;transform:translate(-50%,-112%);opacity:0;transition:opacity .1s;z-index:2}
+.donut-wrap{display:grid;grid-template-columns:140px minmax(0,1fr);gap:16px;align-items:center}
+.legend{display:flex;flex-direction:column;gap:9px}
+.lg{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:10px;align-items:center;font-size:13px}
+.lg small{display:block;color:var(--fg-3);font-size:11.5px;font-family:var(--mono)}
+.sw{width:10px;height:10px;border-radius:3px}
+.lg .pct{color:var(--fg-2);width:50px;text-align:right}
+.subh{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-3);margin:18px 0 8px}
+.bars{display:flex;flex-direction:column;gap:8px}
+.br{display:grid;grid-template-columns:22px 110px 1fr 64px;gap:10px;align-items:center;font-size:12.5px}
+.track{height:8px;background:var(--bg);border-radius:4px;overflow:hidden}
+.fill{height:100%;background:#6FA88A;border-radius:4px}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px;min-width:760px}
+th{text-align:left;font-weight:500;color:var(--fg-3);font-size:11px;letter-spacing:.05em;text-transform:uppercase;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:10px;border-bottom:1px solid var(--line);white-space:nowrap}
+tr:last-child td{border-bottom:none}
+tr.click{cursor:pointer} tr.click:hover td{background:rgba(255,255,255,.02)}
+th.r,td.r{text-align:right}
+.asset{display:flex;align-items:center;gap:10px}
+.tok{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:700;color:#0B1A17;flex:none;position:relative}
+.tok img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+.chainb{width:16px;height:16px;border-radius:50%;display:inline-grid;place-items:center;font-size:8px;font-weight:700;color:#0B1A17;border:2px solid var(--panel)}
+.tok .chainb{position:absolute;right:-4px;bottom:-4px}
+.chains{display:inline-flex}
+.chains .chainb{margin-left:-5px}
+.chains .chainb:first-child{margin-left:0}
+.tag{font-size:11px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);color:var(--fg-2);white-space:nowrap}
+.side{font-size:11px;font-weight:600;padding:3px 8px;border-radius:5px;white-space:nowrap}
+.side.long{background:rgba(59,203,107,.14);color:var(--up)}
+.side.short{background:rgba(240,106,106,.14);color:var(--down)}
+.side.neu{background:var(--panel-2);color:var(--fg-2)}
+.filters{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.filters button{all:unset;cursor:pointer;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--fg-2)}
+.filters button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.search{background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--fg);padding:6px 10px;font:inherit;font-size:12.5px;width:170px}
+.search:focus{outline:2px solid var(--accent);outline-offset:1px}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.cal .dn{font-size:10.5px;color:var(--fg-3);text-align:center;padding-bottom:2px}
+.cell{border-radius:6px;padding:6px 6px 7px;min-height:48px;background:var(--bg);display:flex;flex-direction:column;justify-content:space-between}
+.cell .d{font-size:10.5px;color:var(--fg-3)}
+.cell .v{font-size:11px;font-family:var(--mono);text-align:right}
+.cell.empty{background:transparent}
+.liqbar{width:90px;height:6px;background:var(--bg);border-radius:3px;overflow:hidden;display:inline-block;vertical-align:middle;margin-left:8px}
+.liqbar span{display:block;height:100%;border-radius:3px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.stat{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.stat .lbl{font-size:11px;color:var(--fg-3);text-transform:uppercase;letter-spacing:.05em}
+.stat .val{font-size:18px;margin-top:4px}
+.wallets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.wl{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0}
+.wl h3{margin:0;font-size:13px;font-weight:600}
+.wl .addr{font-family:var(--mono);font-size:11.5px;color:var(--fg-3);margin-top:3px}
+.wl .wv{font-size:18px;margin-top:8px}
+.wl .nets{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.mini{display:flex;flex-direction:column}
+.mini .row{display:grid;grid-template-columns:auto 1fr auto auto;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.mini .row:last-child{border-bottom:none}
+/* drawer */
+.scrim{position:fixed;inset:0;background:rgba(3,10,8,.6);z-index:20}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(460px,100%);background:var(--panel);border-left:1px solid var(--line);z-index:21;overflow-y:auto;padding:20px max(20px,env(safe-area-inset-right,0px)) 32px 20px;display:flex;flex-direction:column;gap:16px}
+.drawer .head{display:flex;gap:12px;align-items:center}
+.drawer .head .tok{width:44px;height:44px;font-size:13px}
+.drawer h2{margin:0;font-size:18px}
+.drawer .close{all:unset;cursor:pointer;margin-left:auto;color:var(--fg-2);font-size:22px;line-height:1;padding:4px 8px;border-radius:6px}
+.drawer .close:focus-visible{outline:2px solid var(--accent)}
+.links{display:flex;flex-wrap:wrap;gap:8px}
+.links a{font-size:12.5px;text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:6px 10px;color:var(--fg-2)}
+.links a:hover{color:var(--fg);border-color:var(--line-2)}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.kv>div{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.kv .k{font-size:11px;color:var(--fg-3);text-transform:uppercase;letter-spacing:.05em}
+.kv .v{font-size:15px;margin-top:3px}
+.desc{color:var(--fg-2);line-height:1.55;font-size:13.5px;margin:0}
+footer{color:var(--fg-3);font-size:12px;text-align:center;margin-top:8px}
+@media (max-width:1000px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi.hero{grid-column:1/-1}.grid2,.grid2e{grid-template-columns:1fr}.wallets{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:480px){.donut-wrap{grid-template-columns:1fr;justify-items:center}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="demo">Maqueta con <b>datos de ejemplo</b>. Los números, posiciones, direcciones y textos no son reales. Tocá cualquier token para ver su ficha.</div>
+
+  <header>
+    <div class="brand"><div class="logo">FA</div><div><h1>Fondo Alex</h1><p>Portfolio consolidado · solo lectura</p></div></div>
+    <div class="meta"><span class="chip"><span class="dot"></span>Actualizado hace 4 min</span><span class="chip">3 wallets · 9 redes</span><span class="chip">USD</span></div>
+  </header>
+
+  <nav class="tabs" role="tablist" id="tabs">
+    <button role="tab" data-tab="resumen" aria-selected="true">Resumen</button>
+    <button role="tab" data-tab="tokens" aria-selected="false">Tokens</button>
+    <button role="tab" data-tab="perps" aria-selected="false">Perps</button>
+    <button role="tab" data-tab="historial" aria-selected="false">Historial</button>
+    <button role="tab" data-tab="redes" aria-selected="false">Redes y wallets</button>
+  </nav>
+
+  <!-- RESUMEN -->
+  <section data-view="resumen" class="wrap" style="padding:0;gap:16px">
+    <div class="kpis" id="kpis"></div>
+    <div class="grid2">
+      <div class="panel">
+        <div class="ph">
+          <div class="seg" role="group" aria-label="Métrica" id="metric"><button data-m="nav" aria-pressed="true">NAV</button><button data-m="pnl" aria-pressed="false">PnL acumulado</button></div>
+          <div class="seg" role="group" aria-label="Período" id="range"><button data-d="7" aria-pressed="false">7D</button><button data-d="30" aria-pressed="false">1M</button><button data-d="90" aria-pressed="true">3M</button><button data-d="0" aria-pressed="false">Todo</button></div>
+        </div>
+        <div class="chart" id="chart"><svg id="svg" role="img" aria-label="Evolución del fondo"></svg><div class="tip" id="tip"></div></div>
+      </div>
+      <div class="panel">
+        <div class="ph"><h2>Distribución</h2><span class="hint">por bloque</span></div>
+        <div class="donut-wrap"><svg id="donut" viewBox="0 0 150 150" width="140" height="140" role="img" aria-label="Distribución por bloque"></svg><div class="legend" id="allocLegend"></div></div>
+        <div class="subh">Por red</div>
+        <div class="bars" id="netBars"></div>
+      </div>
+    </div>
+    <div class="grid2e">
+      <div class="panel"><div class="ph"><h2>Principales tenencias</h2><button class="link-btn filters" style="all:unset;cursor:pointer;color:var(--fg-3);font-size:12px" data-go="tokens">Ver todas →</button></div><div class="mini" id="topHold"></div></div>
+      <div class="panel"><div class="ph"><h2>PnL diario</h2><span class="hint">noviembre 2026</span></div><div class="cal" id="cal"></div></div>
+    </div>
+  </section>
+
+  <!-- TOKENS -->
+  <section data-view="tokens" hidden>
+    <div class="panel">
+      <div class="ph"><h2>Tokens</h2><div class="filters" id="blockFilter"></div></div>
+      <div class="tw"><table id="tokens"></table></div>
+      <div class="hint" style="margin-top:10px">Costo promedio y PnL calculados con las compras pagadas en stablecoins. Tocá un token para ver su ficha.</div>
+    </div>
+  </section>
+
+  <!-- PERPS -->
+  <section data-view="perps" hidden style="display:flex;flex-direction:column;gap:16px">
+    <div class="stats" id="perpStats"></div>
+    <div class="panel"><div class="ph"><h2>Posiciones abiertas</h2><span class="hint">Hyperliquid y trade[XYZ]</span></div><div class="tw"><table id="openPerps"></table></div></div>
+    <div class="panel"><div class="ph"><h2>Posiciones cerradas</h2><span class="hint">entrada, salida y resultado de cada trade</span></div><div class="tw"><table id="closedPerps"></table></div></div>
+  </section>
+
+  <!-- HISTORIAL -->
+  <section data-view="historial" hidden>
+    <div class="panel">
+      <div class="ph"><h2>Historial de transacciones</h2><div class="filters"><span id="kindFilter" class="filters"></span><input class="search" id="q" type="search" placeholder="Buscar token…" aria-label="Buscar token"></div></div>
+      <div class="tw"><table id="txs"></table></div>
+    </div>
+  </section>
+
+  <!-- REDES -->
+  <section data-view="redes" hidden style="display:flex;flex-direction:column;gap:16px">
+    <div class="panel"><div class="ph"><h2>Por red</h2><span class="hint">valor y tokens en cada blockchain</span></div><div class="tw"><table id="netsTable"></table></div></div>
+    <div class="panel"><div class="ph"><h2>Wallets</h2><span class="hint">direcciones públicas, verificables en cada red</span></div><div class="wallets" id="wallets"></div></div>
+  </section>
+
+  <footer>Precios: Hyperliquid, Jupiter, CoinGecko y DEX de cada red · Se actualiza cada hora</footer>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" hidden role="dialog" aria-modal="true" aria-labelledby="dTitle"></aside>
+
+<script>
+const fmt=(n,d=0)=>Number(n).toLocaleString('es-AR',{minimumFractionDigits:d,maximumFractionDigits:d});
+const usd=(n,d=0)=>(n<0?'−':'')+'US$ '+fmt(Math.abs(n),d);
+const sgn=(n,d=0,suf='')=>(n>=0?'+':'−')+fmt(Math.abs(n),d)+suf;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const qd=q=>q>=1000?0:q>=1?2:q>=0.01?4:6, pd=p=>p>=1?2:p>=0.01?4:6;
+
+const CHAINS={Solana:{c:'#9B7BFF',i:'S'},Hyperliquid:{c:'#97FCE4',i:'H'},'Robinhood Chain':{c:'#CCFF00',i:'R'},Base:{c:'#5B8CFF',i:'B'},Ethereum:{c:'#A9B4D6',i:'E'},Arbitrum:{c:'#5FB3F5',i:'A'},BSC:{c:'#F3BA2F',i:'B'},Elysium:{c:'#F2C8FF',i:'E'},HyperEVM:{c:'#5FE3C8',i:'H'}};
+const chainBadge=n=>`<span class="chainb" style="background:${CHAINS[n]?.c||'#888'}" title="${esc(n)}">${CHAINS[n]?.i||'?'}</span>`;
+const BLOCKS=[{id:'stocks',name:'Acciones tokenizadas',c:'var(--s1)'},{id:'crypto',name:'Cripto on-chain',c:'var(--s2)'},{id:'perps',name:'Perps (cuenta)',c:'var(--s3)'},{id:'cash',name:'Reserva (stables)',c:'var(--s4)'}];
+
+// token catalogue (logo color, summary, links) — real build pulls this from Jupiter / CoinGecko / DexScreener + Spanish overrides
+const T={
+ TSLAx:{name:'Tesla xStock',c:'#E82127',cat:'Acción tokenizada',desc:'Tesla tokenizada por xStocks. Cada token está respaldado 1:1 por una acción real de Tesla y sigue su precio, también fuera del horario de bolsa.',web:'https://xstocks.fi',x:'https://x.com/xStocksFi',chart:'https://jup.ag'},
+ NVDAx:{name:'Nvidia xStock',c:'#76B900',cat:'Acción tokenizada',desc:'Nvidia tokenizada por xStocks, respaldada 1:1 por acciones reales. Nvidia diseña los chips que usan casi todos los modelos de IA.',web:'https://xstocks.fi',x:'https://x.com/xStocksFi',chart:'https://jup.ag'},
+ RKLB:{name:'Rocket Lab',c:'#D6D6D6',cat:'Acción tokenizada',desc:'Rocket Lab tokenizada en Robinhood Chain. Empresa de lanzadores espaciales y satélites.',web:'https://robinhood.com',x:'https://x.com/RocketLab',chart:'https://robinhood.com'},
+ IONQ:{name:'IonQ',c:'#7FD3FF',cat:'Acción tokenizada',desc:'IonQ tokenizada en Robinhood Chain. Empresa de computación cuántica.',web:'https://ionq.com',x:'https://x.com/IonQ_Inc',chart:'https://robinhood.com'},
+ HYPE:{name:'Hyperliquid',c:'#97FCE4',cat:'Cripto',desc:'Token de Hyperliquid, el exchange descentralizado de perpetuos más grande. Se usa para staking, fees y para lanzar mercados nuevos.',web:'https://hyperliquid.xyz',x:'https://x.com/HyperliquidX',chart:'https://app.hyperliquid.xyz/trade/HYPE'},
+ VIRTUAL:{name:'Virtuals Protocol',c:'#5EE2F0',cat:'AI',desc:'Plataforma en Base para crear, lanzar y monetizar agentes de inteligencia artificial.',web:'https://virtuals.io',x:'https://x.com/virtuals_io',chart:'https://dexscreener.com'},
+ ONDO:{name:'Ondo',c:'#E8EEF7',cat:'RWA',desc:'Token de Ondo Finance, uno de los principales emisores de activos reales tokenizados: bonos del Tesoro y acciones.',web:'https://ondo.finance',x:'https://x.com/OndoFinance',chart:'https://dexscreener.com'},
+ JUP:{name:'Jupiter',c:'#C7F284',cat:'Cripto',desc:'Token de Jupiter, el principal agregador de Solana para comprar y vender cualquier token al mejor precio.',web:'https://jup.ag',x:'https://x.com/JupiterExchange',chart:'https://jup.ag'},
+ ETH:{name:'Ether',c:'#A9B4D6',cat:'Cripto',desc:'La moneda de Ethereum. También se usa para pagar el gas en Base, Arbitrum y Robinhood Chain.',web:'https://ethereum.org',x:'https://x.com/ethereum',chart:'https://dexscreener.com'},
+ kHYPE:{name:'Kinetiq HYPE',c:'#F2C8FF',cat:'Cripto',desc:'HYPE en staking líquido de Kinetiq: genera rendimiento de staking y se puede usar en DeFi y en Elysium.',web:'https://kinetiq.xyz',x:'https://x.com/kinetiq_xyz',chart:'https://dexscreener.com'},
+ USDC:{name:'USD Coin',c:'#2775CA',cat:'Stablecoin',desc:'Dólar digital emitido por Circle, respaldado por efectivo y bonos del Tesoro de EE.UU. Siempre vale 1 dólar.',web:'https://circle.com',x:'https://x.com/circle',chart:null},
+ USDG:{name:'Global Dollar',c:'#1C8C5E',cat:'Stablecoin',desc:'Dólar digital emitido por Paxos, usado en Robinhood Chain.',web:'https://paxos.com',x:'https://x.com/Paxos',chart:null},
+ USDT:{name:'Tether',c:'#26A17B',cat:'Stablecoin',desc:'El dólar digital más usado del mercado, emitido por Tether.',web:'https://tether.to',x:'https://x.com/Tether_to',chart:null},
+ BNB:{name:'BNB',c:'#F3BA2F',cat:'Cripto',desc:'La moneda de BNB Chain. Se usa para pagar el gas en esa red.',web:'https://bnbchain.org',x:'https://x.com/BNBCHAIN',chart:'https://dexscreener.com'},
+};
+// positions per chain: sym, chain, qty, price, ch24, block, avgCost
+const POS=[
+ ['TSLAx','Solana',60,362.20,3.33,'stocks',341.50],['NVDAx','Solana',70,183.50,4.18,'stocks',171.20],['RKLB','Robinhood Chain',220,48.10,-1.20,'stocks',44.90],['IONQ','Robinhood Chain',150,38.40,2.65,'stocks',36.10],
+ ['HYPE','Hyperliquid',400,40.00,1.10,'crypto',33.50],['VIRTUAL','Base',3500,1.62,-3.40,'crypto',1.49],['ONDO','Ethereum',6000,0.80,0.75,'crypto',0.86],['JUP','Solana',4500,0.583,-0.90,'crypto',0.61],
+ ['ETH','Ethereum',0.5,3200,0.40,'crypto',2950],['ETH','Base',0.02,3200,0.40,'crypto',null],['ETH','Arbitrum',0.01,3200,0.40,'crypto',null],['kHYPE','Elysium',15,40.00,1.05,'crypto',36.0],['BNB','BSC',0.05,710,0.2,'crypto',null],
+ ['USDC','Solana',4000,1,0,'cash',1],['USDC','Base',4180,1,0,'cash',1],['USDC','Arbitrum',2600,1,0,'cash',1],['USDG','Robinhood Chain',2258,1,0,'cash',1],['USDT','BSC',1800,1,0,'cash',1],
+].map(r=>({sym:r[0],chain:r[1],qty:r[2],px:r[3],ch:r[4],block:r[5],cost:r[6],val:r[2]*r[3]}));
+const PERP_ACCOUNT=11370, DEPOSITS=100000;
+const OPEN=[
+ {coin:'TSLA',venue:'trade[XYZ]',c:'#E82127',side:'long',lev:3,size:30,entry:352.40,mark:362.20,liq:247.10,fund:-4.20,since:'01/12 14:22'},
+ {coin:'GOLD',venue:'trade[XYZ]',c:'#E3B341',side:'long',lev:2,size:2,entry:2610,mark:2640,liq:1340,fund:-1.10,since:'24/11 15:30'},
+ {coin:'BTC',venue:'Hyperliquid',c:'#F7931A',side:'short',lev:2,size:0.05,entry:96800,mark:95900,liq:140500,fund:2.35,since:'30/11 21:05'},
+];
+OPEN.forEach(p=>{p.notional=p.size*p.mark;p.margin=p.notional/p.lev;p.pnl=(p.mark-p.entry)*p.size*(p.side==='long'?1:-1);p.dist=Math.abs(p.liq-p.mark)/p.mark;});
+const CLOSED=[
+ {coin:'NVDA',venue:'trade[XYZ]',c:'#76B900',side:'long',lev:3,size:40,entry:179.40,exit:186.20,fees:12.4,fund:-3.1,open:'26/11 10:05',close:'28/11 16:40'},
+ {coin:'COIN',venue:'trade[XYZ]',c:'#0052FF',side:'short',lev:2,size:12,entry:261.80,exit:268.90,fees:5.8,fund:0.9,open:'24/11 18:30',close:'26/11 18:02'},
+ {coin:'SOL',venue:'Hyperliquid',c:'#9B7BFF',side:'long',lev:3,size:60,entry:142.10,exit:151.30,fees:15.6,fund:-6.2,open:'15/11 09:12',close:'19/11 22:45'},
+ {coin:'MSTR',venue:'trade[XYZ]',c:'#F7931A',side:'short',lev:2,size:30,entry:152.20,exit:141.60,fees:8.1,fund:1.4,open:'18/11 13:00',close:'22/11 20:11'},
+ {coin:'ETH',venue:'Hyperliquid',c:'#A9B4D6',side:'long',lev:2,size:3,entry:3310,exit:3245,fees:7.2,fund:-2.3,open:'10/11 08:40',close:'12/11 17:20'},
+ {coin:'XYZ100',venue:'trade[XYZ]',c:'#C5E89A',side:'long',lev:3,size:0.8,entry:21480,exit:21890,fees:10.4,fund:-1.8,open:'05/11 15:00',close:'07/11 21:10'},
+];
+CLOSED.forEach(p=>{p.pnl=(p.exit-p.entry)*p.size*(p.side==='long'?1:-1);p.net=p.pnl-p.fees+p.fund;});
+const TX=[
+ ['01/12 14:22','Hyperliquid','perp','Abrir long',[['TSLA',30]],[],'352,40 · 3x',null,9.5],
+ ['30/11 21:05','Hyperliquid','perp','Abrir short',[['BTC',0.05]],[],'96.800 · 2x',null,4.4],
+ ['29/11 12:10','Solana','swap','Swap',[['NVDAx',10]],[['USDC',1790]],null,null,0.01],
+ ['28/11 16:40','Hyperliquid','perp','Cerrar long',[['NVDA',40]],[],'186,20',272,6.7],
+ ['27/11 11:18','Robinhood Chain','swap','Swap',[['IONQ',150]],[['USDG',5415]],null,null,0.12],
+ ['26/11 18:02','Hyperliquid','perp','Cerrar short',[['COIN',12]],[],'268,90',-85.2,2.9],
+ ['25/11 09:47','Base','swap','Swap',[['VIRTUAL',3500]],[['USDC',5215]],null,null,0.05],
+ ['24/11 15:30','Hyperliquid','perp','Abrir long',[['GOLD',2]],[],'2.610 · 2x',null,4.7],
+ ['23/11 19:02','Elysium','in','Recibido',[['kHYPE',15]],[],null,null,0],
+ ['22/11 20:11','Hyperliquid','perp','Cerrar short',[['MSTR',30]],[],'141,60',318,1.9],
+ ['20/11 10:00','Arbitrum','in','Aporte',[['USDC',2600]],[],null,null,0],
+ ['18/11 08:31','Ethereum','swap','Swap',[['ONDO',6000]],[['USDC',5160]],null,null,2.1],
+ ['15/11 09:12','Hyperliquid','perp','Abrir long',[['SOL',60]],[],'142,10 · 3x',null,8.5],
+ ['12/11 13:44','BSC','out','Enviado',[],[['USDT',200]],null,null,0.03],
+];
+
+// ----- aggregate
+const spot=POS.reduce((a,p)=>a+p.val,0), NAV=spot+PERP_ACCOUNT;
+const tok={}; POS.forEach(p=>{const t=(tok[p.sym]||={sym:p.sym,qty:0,val:0,px:p.px,ch:p.ch,block:p.block,chains:[],costQ:0,costV:0});t.qty+=p.qty;t.val+=p.val;t.chains.push(p.chain);if(p.cost!=null){t.costQ+=p.qty;t.costV+=p.qty*p.cost}});
+const TOK=Object.values(tok).map(t=>({...t,avg:t.costQ?t.costV/t.costQ:null,pnl:t.costQ&&t.block!=='cash'?t.costQ*t.px-t.costV:null})).sort((a,b)=>b.val-a.val);
+const byBlock={stocks:0,crypto:0,perps:PERP_ACCOUNT,cash:0}; POS.forEach(p=>byBlock[p.block]+=p.val);
+const byNet={}; POS.forEach(p=>{const n=(byNet[p.chain]||={val:0,tokens:new Set()});n.val+=p.val;n.tokens.add(p.sym)}); byNet.Hyperliquid.val+=PERP_ACCOUNT;
+const unreal=OPEN.reduce((a,p)=>a+p.pnl,0), realized=CLOSED.reduce((a,p)=>a+p.net,0);
+
+// ----- history (example)
+let seed=7; const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647};
+const DAYS=120; let v=DEPOSITS; const raw=[]; for(let i=0;i<DAYS;i++){v*=1+(rnd()-0.47)*0.022;raw.push(v)}
+const k=NAV/raw[DAYS-1]; const end=new Date(2026,11,1);
+const series=raw.map((y,i)=>({t:new Date(end.getTime()-(DAYS-1-i)*864e5),y:i===0?DEPOSITS:y*(1+(k-1)*i/(DAYS-1))}));
+const d24=NAV-series[DAYS-2].y, d7=NAV-series[DAYS-8].y;
+
+// ----- logos
+const tokLogo=(sym,chain,c)=>{const t=T[sym]; const col=c||t?.c||'#6FA88A'; return `<span class="tok" style="background:${col}">${esc(sym.replace(/x$/,'').slice(0,3))}${chain?chainBadge(chain):''}</span>`};
+
+// ----- KPIs
+document.getElementById('kpis').innerHTML=[
+ {cls:'hero',lbl:'NAV · valor del fondo',val:usd(NAV),sub:`<span class="${d24>=0?'up':'down'}">${sgn(d24)} (${sgn(d24/(NAV-d24)*100,2,'%')})</span> en 24h`},
+ {lbl:'PnL total',val:`<span class="${NAV-DEPOSITS>=0?'up':'down'}">${sgn(NAV-DEPOSITS)}</span>`,sub:`${sgn((NAV/DEPOSITS-1)*100,1,'%')} sobre aportes netos`},
+ {lbl:'Variación 7 días',val:`<span class="${d7>=0?'up':'down'}">${sgn(d7/(NAV-d7)*100,2,'%')}</span>`,sub:sgn(d7)+' USD'},
+ {lbl:'PnL perps',val:`<span class="${realized+unreal>=0?'up':'down'}">${sgn(realized+unreal)}</span>`,sub:`${sgn(realized)} realizado · ${sgn(unreal)} abierto`},
+ {lbl:'Aportes netos',val:usd(DEPOSITS),sub:'Entradas menos retiros'},
+].map(k=>`<div class="kpi ${k.cls||''}"><div class="lbl">${k.lbl}</div><div class="val num">${k.val}</div><div class="sub num">${k.sub}</div></div>`).join('');
+
+// ----- donut
+(function(){const C=2*Math.PI*56; let off=0, s='';
+ BLOCKS.forEach(b=>{const f=byBlock[b.id]/NAV; s+=`<circle cx="75" cy="75" r="56" fill="none" stroke="${b.c}" stroke-width="18" stroke-dasharray="${Math.max(0,f*C-2)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 75 75)"><title>${b.name}: ${fmt(f*100,1)}%</title></circle>`; off+=f*C;});
+ s+=`<text x="75" y="70" text-anchor="middle" fill="#73897F" font-size="10" font-family="IBM Plex Sans,sans-serif">NAV</text><text x="75" y="88" text-anchor="middle" fill="#EAF2EC" font-size="15" font-family="IBM Plex Mono,monospace">${fmt(NAV/1000,1)}k</text>`;
+ document.getElementById('donut').innerHTML=s;})();
+document.getElementById('allocLegend').innerHTML=BLOCKS.map(b=>`<div class="lg"><span class="sw" style="background:${b.c}"></span><span>${b.name}<small>${usd(byBlock[b.id])}</small></span><span class="num pct">${fmt(byBlock[b.id]/NAV*100,1)}%</span></div>`).join('');
+const nets=Object.entries(byNet).sort((a,b)=>b[1].val-a[1].val), maxN=nets[0][1].val;
+document.getElementById('netBars').innerHTML=nets.map(([n,x])=>`<div class="br">${chainBadge(n)}<span>${esc(n)}</span><div class="track"><div class="fill" style="width:${x.val/maxN*100}%;background:${CHAINS[n]?.c}"></div></div><span class="num" style="text-align:right">${fmt(x.val/NAV*100,1)}%</span></div>`).join('');
+
+// ----- top holdings
+document.getElementById('topHold').innerHTML=TOK.slice(0,6).map(t=>`<div class="row" data-tok="${esc(t.sym)}" tabindex="0">${tokLogo(t.sym)}<div><div>${esc(t.sym)}</div><div class="muted" style="font-size:11px">${esc(T[t.sym]?.name)}</div></div><span class="num">${usd(t.val)}</span><span class="num ${t.ch>0?'up':t.ch<0?'down':'muted'}" style="width:62px;text-align:right">${t.ch?sgn(t.ch,2,'%'):'—'}</span></div>`).join('');
+
+// ----- calendar
+(function(){const dayPnl={}; for(let i=1;i<series.length;i++){const t=series[i].t; if(t.getMonth()===10) dayPnl[t.getDate()]=series[i].y-series[i-1].y;}
+ const maxAbs=Math.max(...Object.values(dayPnl).map(Math.abs)), first=(new Date(2026,10,1).getDay()+6)%7;
+ let h=['L','M','M','J','V','S','D'].map(d=>`<div class="dn">${d}</div>`).join(''); for(let i=0;i<first;i++) h+='<div class="cell empty"></div>';
+ for(let d=1;d<=30;d++){const p=dayPnl[d],a=0.12+0.5*Math.abs(p)/maxAbs; h+=`<div class="cell" style="background:${p>=0?`rgba(59,203,107,${a})`:`rgba(240,106,106,${a})`}" title="${d}/11: ${sgn(p,0)} USD"><span class="d">${d}</span><span class="v">${(p>=0?'+':'−')+fmt(Math.abs(p)/1000,1)}k</span></div>`}
+ document.getElementById('cal').innerHTML=h;})();
+
+// ----- chart
+const svg=document.getElementById('svg'), tip=document.getElementById('tip'), box=document.getElementById('chart');
+let rangeD=90, metric='nav';
+function draw(){
+  const view=(rangeD?series.slice(-rangeD):series).map(p=>({t:p.t,y:metric==='nav'?p.y:p.y-DEPOSITS}));
+  const W=box.clientWidth, Hh=320, pl=8, pr=64, pt=14, pb=26;
+  svg.setAttribute('viewBox',`0 0 ${W} ${Hh}`);
+  const ys=view.map(p=>p.y); let lo=Math.min(...ys), hi=Math.max(...ys); const pad=(hi-lo)*0.12||1; lo-=pad; hi+=pad;
+  const x=i=>pl+i*(W-pl-pr)/(view.length-1), y=v=>pt+(hi-v)*(Hh-pt-pb)/(hi-lo);
+  let g=''; for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,yy=y(v); g+=`<line x1="${pl}" x2="${W-pr}" y1="${yy}" y2="${yy}" stroke="#1F3B34"/><text x="${W-pr+8}" y="${yy+4}" fill="#73897F" font-size="11" font-family="IBM Plex Mono,monospace">${Math.abs(v)>=1000?fmt(v/1000,1)+'k':fmt(v,0)}</text>`}
+  if(metric==='pnl'&&lo<0&&hi>0) g+=`<line x1="${pl}" x2="${W-pr}" y1="${y(0)}" y2="${y(0)}" stroke="#A9BDB3" stroke-dasharray="4 4" opacity=".5"/>`;
+  const step=Math.max(1,Math.round(view.length/6)); view.forEach((p,i)=>{if(i%step===0) g+=`<text x="${x(i)}" y="${Hh-6}" fill="#73897F" font-size="11" text-anchor="middle" font-family="IBM Plex Sans,sans-serif">${p.t.toLocaleDateString('es-AR',{day:'2-digit',month:'short'})}</text>`});
+  const path=view.map((p,i)=>`${i?'L':'M'}${x(i).toFixed(1)},${y(p.y).toFixed(1)}`).join(''), L=view.length-1;
+  const base=metric==='pnl'&&lo<0?y(Math.max(lo,0)):Hh-pb;
+  svg.innerHTML=`<defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C5E89A" stop-opacity=".28"/><stop offset="1" stop-color="#C5E89A" stop-opacity="0"/></linearGradient></defs>${g}<path d="${path}L${x(L)},${base}L${x(0)},${base}Z" fill="url(#ga)"/><path d="${path}" fill="none" stroke="#C5E89A" stroke-width="2"/><circle cx="${x(L)}" cy="${y(view[L].y)}" r="4" fill="#C5E89A" stroke="#10241F" stroke-width="2"/><line id="cross" y1="${pt}" y2="${Hh-pb}" stroke="#A9BDB3" stroke-dasharray="3 3" opacity="0"/><circle id="hov" r="4" fill="#C5E89A" stroke="#10241F" stroke-width="2" opacity="0"/><rect x="${pl}" y="0" width="${W-pl-pr}" height="${Hh}" fill="transparent" id="hit"/>`;
+  const hit=svg.querySelector('#hit'), cross=svg.querySelector('#cross'), hov=svg.querySelector('#hov');
+  const move=e=>{const r=svg.getBoundingClientRect(); const cx=(e.touches?e.touches[0].clientX:e.clientX)-r.left; let i=Math.round((cx-pl)/((W-pl-pr)/(view.length-1))); i=Math.max(0,Math.min(L,i)); const p=view[i];
+    cross.setAttribute('x1',x(i));cross.setAttribute('x2',x(i));cross.setAttribute('opacity',1);hov.setAttribute('cx',x(i));hov.setAttribute('cy',y(p.y));hov.setAttribute('opacity',1);
+    tip.innerHTML=`<div class="muted">${p.t.toLocaleDateString('es-AR',{day:'2-digit',month:'short',year:'numeric'})}</div><div class="num" style="font-size:13px">${metric==='nav'?usd(p.y):`<span class="${p.y>=0?'up':'down'}">${sgn(p.y)} USD</span>`}</div>`;
+    tip.style.left=Math.min(Math.max(x(i),70),W-70)+'px'; tip.style.top=y(p.y)+'px'; tip.style.opacity=1;};
+  const out=()=>{cross.setAttribute('opacity',0);hov.setAttribute('opacity',0);tip.style.opacity=0};
+  hit.addEventListener('mousemove',move);hit.addEventListener('touchmove',move,{passive:true});hit.addEventListener('mouseleave',out);hit.addEventListener('touchend',out);
+}
+const segs=(id,fn)=>document.getElementById(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;document.querySelectorAll(`#${id} button`).forEach(x=>x.setAttribute('aria-pressed',x===b));fn(b);draw()});
+segs('range',b=>rangeD=+b.dataset.d); segs('metric',b=>metric=b.dataset.m);
+addEventListener('resize',()=>{if(!document.querySelector('[data-view=resumen]').hidden) draw()});
+
+// ----- tokens table
+let bf='all';
+function renderTokens(){
+  const rows=TOK.filter(t=>bf==='all'||t.block===bf);
+  document.getElementById('tokens').innerHTML=`<tr><th>Token</th><th>Redes</th><th class="r">Precio</th><th class="r">24h</th><th class="r">Cantidad</th><th class="r">Valor</th><th class="r">% NAV</th><th class="r">Costo prom.</th><th class="r">PnL</th></tr>`+
+  rows.map(t=>`<tr class="click" data-tok="${esc(t.sym)}" tabindex="0"><td><div class="asset">${tokLogo(t.sym)}<div><div>${esc(t.sym)}</div><div class="muted" style="font-size:11px">${esc(T[t.sym]?.name)} · ${esc(T[t.sym]?.cat)}</div></div></div></td><td><span class="chains">${[...new Set(t.chains)].map(chainBadge).join('')}</span></td><td class="r num">${fmt(t.px,pd(t.px))}</td><td class="r num ${t.ch>0?'up':t.ch<0?'down':'muted'}">${t.ch?sgn(t.ch,2,'%'):'—'}</td><td class="r num">${fmt(t.qty,qd(t.qty))}</td><td class="r num">${usd(t.val)}</td><td class="r num">${fmt(t.val/NAV*100,1)}%</td><td class="r num muted">${t.avg&&t.block!=='cash'?fmt(t.avg,pd(t.avg)):'—'}</td><td class="r num ${t.pnl>0?'up':t.pnl<0?'down':''}">${t.pnl!=null?`${sgn(t.pnl)} <span style="opacity:.8">(${sgn(t.pnl/(t.costV)*100,1,'%')})</span>`:'—'}</td></tr>`).join('');
+}
+const bfEl=document.getElementById('blockFilter');
+bfEl.innerHTML=[['all','Todos']].concat(BLOCKS.filter(b=>b.id!=='perps').map(b=>[b.id,b.name])).map(([id,n])=>`<button data-b="${id}" aria-pressed="${id==='all'}">${n}</button>`).join('');
+bfEl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;bf=b.dataset.b;bfEl.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));renderTokens()});
+renderTokens();
+
+// ----- perps
+const wins=CLOSED.filter(p=>p.net>0).length, fees=CLOSED.reduce((a,p)=>a+p.fees,0)+OPEN.length*0, fund=CLOSED.reduce((a,p)=>a+p.fund,0)+OPEN.reduce((a,p)=>a+p.fund,0);
+document.getElementById('perpStats').innerHTML=[
+ ['PnL realizado',`<span class="${realized>=0?'up':'down'}">${sgn(realized)}</span>`],['PnL abierto',`<span class="${unreal>=0?'up':'down'}">${sgn(unreal)}</span>`],
+ ['Trades ganadores',`${wins} de ${CLOSED.length} · ${fmt(wins/CLOSED.length*100,0)}%`],['Funding y fees',`<span class="${fund-fees>=0?'up':'down'}">${sgn(fund-fees,0)}</span>`],
+].map(([l,v])=>`<div class="stat"><div class="lbl">${l}</div><div class="val num">${v}</div></div>`).join('');
+document.getElementById('openPerps').innerHTML=`<tr><th>Mercado</th><th>Lado</th><th class="r">Tamaño</th><th class="r">Exposición</th><th class="r">Margen</th><th class="r">Entrada</th><th class="r">Precio actual</th><th class="r">PnL</th><th>Liquidación</th><th class="r">Funding</th><th>Abierta</th></tr>`+
+OPEN.map(p=>{const col=p.dist>0.4?'var(--up)':p.dist>0.2?'var(--s4)':'var(--down)'; return `<tr><td><div class="asset">${tokLogo(p.coin,null,p.c)}<div><div>${esc(p.coin)}-PERP</div><div class="muted" style="font-size:11px">${esc(p.venue)}</div></div></div></td><td><span class="side ${p.side}">${p.side==='long'?'Long':'Short'} ${p.lev}x</span></td><td class="r num">${fmt(p.size,qd(p.size))}</td><td class="r num">${usd(p.notional)}</td><td class="r num">${usd(p.margin)}</td><td class="r num">${fmt(p.entry,2)}</td><td class="r num">${fmt(p.mark,2)}</td><td class="r num ${p.pnl>=0?'up':'down'}">${sgn(p.pnl)} <span style="opacity:.8">(${sgn(p.pnl/p.margin*100,1,'%')})</span></td><td class="num">${fmt(p.liq,2)}<span class="liqbar" title="A ${fmt(p.dist*100,0)}% del precio actual"><span style="width:${Math.min(100,p.dist*100)}%;background:${col}"></span></span> <span class="muted" style="font-size:11px">${fmt(p.dist*100,0)}%</span></td><td class="r num ${p.fund>=0?'up':'down'}">${sgn(p.fund,2)}</td><td class="num muted">${p.since}</td></tr>`}).join('');
+document.getElementById('closedPerps').innerHTML=`<tr><th>Mercado</th><th>Lado</th><th class="r">Tamaño</th><th class="r">Entrada</th><th class="r">Salida</th><th class="r">Movimiento</th><th class="r">PnL bruto</th><th class="r">Fees + funding</th><th class="r">PnL neto</th><th>Apertura → cierre</th></tr>`+
+CLOSED.map(p=>{const mv=(p.exit/p.entry-1)*100; return `<tr><td><div class="asset">${tokLogo(p.coin,null,p.c)}<div><div>${esc(p.coin)}-PERP</div><div class="muted" style="font-size:11px">${esc(p.venue)}</div></div></div></td><td><span class="side ${p.side}">${p.side==='long'?'Long':'Short'} ${p.lev}x</span></td><td class="r num">${fmt(p.size,qd(p.size))}</td><td class="r num">${fmt(p.entry,2)}</td><td class="r num">${fmt(p.exit,2)}</td><td class="r num ${mv>=0?'up':'down'}">${sgn(mv,2,'%')}</td><td class="r num ${p.pnl>=0?'up':'down'}">${sgn(p.pnl)}</td><td class="r num muted">${sgn(p.fund-p.fees,1)}</td><td class="r num ${p.net>=0?'up':'down'}"><b>${sgn(p.net)}</b></td><td class="num muted">${p.open} → ${p.close}</td></tr>`}).join('');
+
+// ----- history
+let kf='all', q='';
+const KINDS=[['all','Todo'],['perp','Perps'],['swap','Swaps'],['in','Entradas'],['out','Salidas']];
+const kfEl=document.getElementById('kindFilter');
+kfEl.innerHTML=KINDS.map(([id,n])=>`<button data-k="${id}" aria-pressed="${id==='all'}">${n}</button>`).join('');
+kfEl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;kf=b.dataset.k;kfEl.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));renderTx()});
+document.getElementById('q').addEventListener('input',e=>{q=e.target.value.trim().toLowerCase();renderTx()});
+const legs=a=>a.map(([s,n])=>`<span class="asset" style="display:inline-flex;gap:6px">${tokLogo(s).replace('class="tok"','class="tok" style="width:18px;height:18px;font-size:7px;background:'+(T[s]?.c||'#6FA88A')+'"')} <span class="num">${fmt(n,qd(n))}</span> ${esc(s)}</span>`).join(' + ');
+function renderTx(){
+  const rows=TX.filter(t=>(kf==='all'||t[2]===kf)&&(!q||[...t[4],...t[5]].some(([s])=>s.toLowerCase().includes(q))));
+  const cls={perp:'neu',swap:'neu',in:'long',out:'short'};
+  document.getElementById('txs').innerHTML=`<tr><th>Fecha</th><th>Red</th><th>Tipo</th><th>Detalle</th><th class="r">PnL</th><th class="r">Fee</th><th></th></tr>`+
+  (rows.length?rows.map(t=>`<tr><td class="num muted">${t[0]}</td><td><span class="asset" style="gap:6px">${chainBadge(t[1])} ${esc(t[1])}</span></td><td><span class="side ${t[3].includes('long')||t[2]==='in'?'long':t[3].includes('short')||t[2]==='out'?'short':cls[t[2]]}">${esc(t[3])}</span></td><td>${t[2]==='swap'?`${legs(t[5])} <span class="muted">→</span> ${legs(t[4])}`:legs(t[4].length?t[4]:t[5])}${t[6]?` <span class="muted num">@ ${t[6]}</span>`:''}</td><td class="r num ${t[7]>0?'up':t[7]<0?'down':''}">${t[7]!=null?sgn(t[7],2):'—'}</td><td class="r num muted">${t[8]?fmt(t[8],2):'—'}</td><td class="r"><a href="#" class="muted" style="font-size:12px" onclick="return false">Ver ↗</a></td></tr>`).join(''):'<tr><td colspan="7" class="muted" style="text-align:center;padding:24px">Sin transacciones para ese filtro.</td></tr>');
+}
+renderTx();
+
+// ----- networks & wallets
+document.getElementById('netsTable').innerHTML=`<tr><th>Red</th><th class="r">Valor</th><th class="r">% NAV</th><th>Tokens</th></tr>`+
+nets.map(([n,x])=>`<tr><td><span class="asset">${chainBadge(n).replace('chainb','chainb" style="width:22px;height:22px;font-size:10px;border:none;background:'+CHAINS[n].c)} ${esc(n)}</span></td><td class="r num">${usd(x.val)}</td><td class="r num">${fmt(x.val/NAV*100,1)}%</td><td><span style="display:inline-flex;gap:4px;flex-wrap:wrap">${[...x.tokens].map(s=>`<span class="tag">${esc(s)}</span>`).join('')}${n==='Hyperliquid'?'<span class="tag">Cuenta perps</span>':''}</span></td></tr>`).join('');
+const W=[{n:'Wallet Hyperliquid',a:'0x7a3f…91c2',c:['Hyperliquid','Elysium','HyperEVM']},{n:'Wallet EVM',a:'0x4be1…0d7a',c:['Robinhood Chain','Base','Ethereum','Arbitrum','BSC']},{n:'Wallet Solana',a:'9xQe…F3kP',c:['Solana']}];
+document.getElementById('wallets').innerHTML=W.map(w=>{const val=nets.filter(([n])=>w.c.includes(n)).reduce((a,[,x])=>a+x.val,0);return `<div class="wl"><h3>${w.n}</h3><div class="addr">${w.a}</div><div class="wv num">${usd(val)} <span style="font-size:12px" class="muted">${fmt(val/NAV*100,1)}%</span></div><div class="nets">${w.c.map(c=>`<span class="tag">${c}</span>`).join('')}</div></div>`}).join('');
+
+// ----- tabs
+document.getElementById('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b) go(b.dataset.tab)});
+document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
+function go(tab){document.querySelectorAll('#tabs button').forEach(x=>x.setAttribute('aria-selected',x.dataset.tab===tab));document.querySelectorAll('[data-view]').forEach(s=>s.hidden=s.dataset.view!==tab);if(tab==='resumen') draw();}
+draw();
+
+// ----- token drawer
+const drawer=document.getElementById('drawer'), scrim=document.getElementById('scrim');
+function openTok(sym){
+  const t=TOK.find(x=>x.sym===sym), m=T[sym]||{}; if(!t) return;
+  const per=POS.filter(p=>p.sym===sym);
+  const txs=TX.filter(x=>[...x[4],...x[5]].some(([s])=>s===sym));
+  drawer.innerHTML=`<div class="head">${tokLogo(sym)}<div><h2 id="dTitle">${esc(m.name||sym)}</h2><div class="muted">${esc(sym)} · ${esc(m.cat||'')}</div></div><button class="close" id="dClose" aria-label="Cerrar">×</button></div>
+  <div class="kv"><div><div class="k">Precio</div><div class="v num">${fmt(t.px,pd(t.px))} <span class="${t.ch>0?'up':t.ch<0?'down':'muted'}" style="font-size:12px">${t.ch?sgn(t.ch,2,'%'):''}</span></div></div><div><div class="k">Valor en el fondo</div><div class="v num">${usd(t.val)}</div></div><div><div class="k">Costo promedio</div><div class="v num">${t.avg&&t.block!=='cash'?fmt(t.avg,pd(t.avg)):'—'}</div></div><div><div class="k">PnL</div><div class="v num ${t.pnl>0?'up':t.pnl<0?'down':''}">${t.pnl!=null?sgn(t.pnl):'—'}</div></div></div>
+  <p class="desc">${esc(m.desc||'Sin descripción.')}</p>
+  <div class="links">${m.web?`<a href="${m.web}" target="_blank" rel="noopener">Sitio web ↗</a>`:''}${m.x?`<a href="${m.x}" target="_blank" rel="noopener">X ↗</a>`:''}${m.chart?`<a href="${m.chart}" target="_blank" rel="noopener">Gráfico ↗</a>`:''}<a href="#" onclick="return false">Explorador ↗</a></div>
+  <div><div class="subh" style="margin-top:4px">Tenencia por red</div>${per.map(p=>`<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)"><span class="asset" style="gap:8px">${chainBadge(p.chain)} ${esc(p.chain)}</span><span class="num">${fmt(p.qty,qd(p.qty))} · ${usd(p.val)}</span></div>`).join('')}</div>
+  <div><div class="subh" style="margin-top:4px">Movimientos</div>${txs.length?txs.map(x=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px"><span class="muted num">${x[0]}</span><span>${esc(x[3])}</span><span class="num">${x[4].concat(x[5]).filter(([s])=>s===sym).map(([,n])=>fmt(n,qd(n))).join('')}</span></div>`).join(''):'<div class="muted" style="font-size:13px">Sin movimientos recientes.</div>'}</div>`;
+  drawer.hidden=false; scrim.hidden=false; document.getElementById('dClose').focus();
+  document.getElementById('dClose').onclick=closeTok;
+}
+function closeTok(){drawer.hidden=true;scrim.hidden=true}
+scrim.onclick=closeTok; addEventListener('keydown',e=>{if(e.key==='Escape')closeTok(); if(e.key==='Enter'&&e.target.dataset?.tok) openTok(e.target.dataset.tok)});
+document.addEventListener('click',e=>{const r=e.target.closest('[data-tok]'); if(r) openTok(r.dataset.tok)});
+</script>
+</body>
+</html>

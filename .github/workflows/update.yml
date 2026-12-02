@@ -1,0 +1,34 @@
+name: Actualizar tracker
+on:
+  schedule:
+    - cron: '7 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: tracker
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Leer wallets y actualizar datos
+        run: node collector/collect.mjs
+        env:
+          TRACKER_PASSWORD: ${{ secrets.TRACKER_PASSWORD }}
+          WALLETS_JSON: ${{ secrets.WALLETS_JSON }}
+          HISTORY_START: ${{ vars.HISTORY_START }}
+          RUN_BUDGET_MIN: '8'
+      - name: Guardar datos
+        run: |
+          git config user.name "tracker-bot"
+          git config user.email "tracker-bot@users.noreply.github.com"
+          git add docs/data.json state.enc.json
+          git diff --cached --quiet || git commit -m "Actualizar datos"
+          git pull --rebase -X theirs origin main || true
+          git push

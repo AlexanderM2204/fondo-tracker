@@ -1,0 +1,71 @@
+{
+  "USDC": {
+    "name": "USD Coin",
+    "cat": "Stablecoin",
+    "desc": "Dólar digital emitido por Circle, respaldado por efectivo y bonos del Tesoro de EE.UU. Siempre vale 1 dólar. Es la reserva principal del fondo y el margen de las posiciones en Hyperliquid.",
+    "web": "https://www.circle.com/usdc",
+    "x": "https://x.com/circle"
+  },
+  "USDT": {
+    "name": "Tether",
+    "cat": "Stablecoin",
+    "desc": "El dólar digital más usado del mercado, emitido por Tether y respaldado por reservas en dólares y bonos del Tesoro. Siempre busca valer 1 dólar.",
+    "web": "https://tether.to",
+    "x": "https://x.com/tether"
+  },
+  "HYPE": {
+    "name": "Hyperliquid",
+    "cat": "Cripto",
+    "desc": "Token de Hyperliquid, el exchange descentralizado de perpetuos más grande. Se usa para staking, para pagar el gas en HyperEVM y en Elysium, y para lanzar mercados nuevos.",
+    "web": "https://hyperfoundation.org",
+    "x": "https://x.com/HyperliquidX",
+    "chart": "https://app.hyperliquid.xyz/trade/HYPE"
+  },
+  "KNTQ": {
+    "name": "Kinetiq",
+    "cat": "Cripto",
+    "desc": "Token de gobernanza de Kinetiq, el mayor protocolo de staking líquido de Hyperliquid (kHYPE) y creador de Elysium, la red de capa 2 de Hyperliquid. Parte de los ingresos del protocolo y de Elysium se usa para recomprar y quemar KNTQ.",
+    "web": "https://kinetiq.xyz",
+    "x": "https://x.com/kinetiq_xyz",
+    "chart": "https://app.hyperliquid.xyz/trade/KNTQ/USDC"
+  },
+  "MONTRA": {
+    "name": "Montra",
+    "cat": "Cripto",
+    "desc": "Token de Montra, la plataforma de lanzamiento de tokens más usada de Elysium, la red de Kinetiq. En Montra cualquiera crea y negocia tokens nuevos pagando con HYPE; parte de las comisiones se usa para recomprar MONTRA.",
+    "web": "https://montramarkets.xyz",
+    "x": "https://x.com/MontraXYZ"
+  },
+  "SOL": {
+    "name": "Solana",
+    "cat": "Cripto",
+    "desc": "La moneda de Solana, una blockchain rápida y barata. Se usa para pagar las comisiones de la red; el fondo la mantiene para operar en Solana.",
+    "web": "https://solana.com",
+    "x": "https://x.com/solana",
+    "chart": "https://app.hyperliquid.xyz/trade/SOL"
+  },
+  "ETH": {
+    "name": "Ether",
+    "cat": "Cripto",
+    "desc": "La moneda de Ethereum. También se usa para pagar el gas en Base, Arbitrum y Robinhood Chain, por eso el fondo tiene un saldo chico en cada una.",
+    "web": "https://ethereum.org",
+    "x": "https://x.com/ethereum",
+    "chart": "https://app.hyperliquid.xyz/trade/ETH"
+  },
+  "BNB": {
+    "name": "BNB",
+    "cat": "Cripto",
+    "desc": "La moneda de BNB Chain, la red de Binance. Se usa para pagar el gas en esa red.",
+    "web": "https://www.bnbchain.org",
+    "x": "https://x.com/BNBCHAIN",
+    "chart": "https://app.hyperliquid.xyz/trade/BNB"
+  },
+  "BTC": {
+    "name": "Bitcoin",
+    "cat": "Cripto",
+    "desc": "La primera y más grande criptomoneda. En otras redes circula en versiones envueltas (wBTC, cbBTC, uBTC) respaldadas 1:1.",
+    "web": "https://bitcoin.org",
+    "x": "https://x.com/bitcoin",
+    "chart": "https://app.hyperliquid.xyz/trade/BTC"
+  }
+}

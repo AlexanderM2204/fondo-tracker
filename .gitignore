@@ -1,0 +1,11 @@
+node_modules/
+*.png
+# nunca subir datos sin cifrar (saldos o direcciones en texto plano)
+*.plain.json
+plain*.json
+debug/
+run/
+*.log
+.env
+.env.*
+.claude/
