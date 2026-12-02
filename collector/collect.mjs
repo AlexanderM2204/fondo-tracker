@@ -318,10 +318,12 @@ if (CAPITAL?.tramos?.length) {
       bruto: gross, pct, comision: fee, neto: net, llegoTron: sum, llegoBlofin: toBlofin, diferencia: diffFin, viaBlofin, enBlofin: stayed, nota: tr.nota || null,
       entradas: got.map((e) => ({ t: e.t, usd: e.usd, net: e.net, tx: e.tx })), gas: gas.map((e) => ({ t: e.t, usd: e.usd, net: e.net, label: e.label, ins: e.ins.map(([k, q]) => [TOK[k]?.group || '?', q]) })),
     });
-    if (got.length) { const d = dayKey(t0); entryCosts[d] = (entryCosts[d] || 0) - fee - diffFin - stayed; lastEnd = got[got.length - 1].t + 1; }
+    if (got.length) { tranches[tranches.length - 1].invertido = sum + viaBlofin; tranches[tranches.length - 1].costosEntrada = fee + diffFin + stayed; lastEnd = got[got.length - 1].t + 1; }
   });
 }
-const flows = tranches.filter((t) => t.estado === 'recibido').map((t) => ({ t: t.fecha, usd: t.bruto, net: 'Tron', wallet: null, label: t.nombre, tramo: t.n, inferred: false })).concat(events.filter((e) => (e.type === 'in' || e.type === 'out') && !e.internal && !e.income && !e.ignored && e.usd >= 1)
+// The PnL base is what reached the market (tranche minus on-ramp costs): getting the money in is a cost of doing
+// business, shown in the Capital tab but not counted against the fund's performance.
+const flows = tranches.filter((t) => t.estado === 'recibido').map((t) => ({ t: t.fecha, usd: t.invertido, net: 'Tron', wallet: null, label: t.nombre, tramo: t.n, inferred: false })).concat(events.filter((e) => (e.type === 'in' || e.type === 'out') && !e.internal && !e.income && !e.ignored && e.usd >= 1)
   .map((e) => ({ t: e.t, usd: e.type === 'in' ? e.usd : -e.usd, net: e.net, wallet: e.wallet, label: e.label, inferred: !!e.inferred }))
   .concat((AJUSTES.aportes || []).map((a) => ({ t: Date.parse(a.fecha), usd: +a.usd, net: a.red || 'Manual', wallet: null, label: a.nota || 'Ajuste manual', inferred: false }))))
   .sort((a, b) => a.t - b.t);
@@ -594,7 +596,9 @@ const data = {
   nav: NAV, byBlock, aportes: APORTES, pnl: NAV - APORTES,
   d24: perf(864e5), d7: perf(7 * 864e5),
   perpStats: { realized, unreal, fees: perpFees, funding: fundingTotal, closedPnl: perpClosedPnl, wins: winners, closedCount: closed.length },
-  pnlSplit: { perps: perpsTotal, tokens: tokensTotal, ingreso: Object.values(entryCosts).reduce((a, x) => a + x, 0), otros: NAV - APORTES - perpsTotal - tokensTotal - Object.values(entryCosts).reduce((a, x) => a + x, 0) },
+  pnlSplit: { perps: perpsTotal, tokens: tokensTotal, otros: NAV - APORTES - perpsTotal - tokensTotal },
+  capitalBruto: tranches.filter((t) => t.estado === 'recibido').reduce((a, t) => a + t.bruto, 0) + flows.filter((f) => !f.tramo).reduce((a, f) => a + f.usd, 0),
+  costosEntrada: tranches.reduce((a, t) => a + (t.costosEntrada || 0), 0),
   capital: CAPITAL ? { objetivo: +CAPITAL.objetivo || null, tramos: tranches, ruta: capitalRoute() } : null,
   positions: positionsOut, dailyBreak, perf: perfOut, risk: { ...riskOut, alerts: [] }, // no alerts on the page
   tokens, perpAccounts, openPerps, closedPerps: closed.slice(0, 500),
