@@ -459,9 +459,9 @@ function renderKpis(){
   const d24=D.d24, d7=D.d7, ps=D.perpStats, perpPnl=ps.realized+ps.unreal;
   const k=[
     {cls:'hero',lbl:'NAV · valor del fondo',val:usd(NAV),sub:(()=>{const ds=Object.keys(D.dailyBreak||{}).sort(), t=ds.length?D.dailyBreak[ds[ds.length-1]].total:null; if(t==null) return ''; const base=NAV-t; return `<span class="${cls(t)}">${sgn(t)} (${base>0?sgn(t/base*100,2,'%'):'—'})</span> hoy`})()},
-    {lbl:'PnL total',val:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span>`,sub:D.aportes>0?`${sgn(D.pnl/D.aportes*100,1,'%')} sobre lo invertido`:''},
-    {lbl:'Rendimiento',val:D.perf?`<span class="${cls(D.perf.twr)}">${sgn(D.perf.twr,2,'%')}</span>`:'—',sub:'desde el inicio · ver "Vs mercado"'},
-    {lbl:'Capital aportado',val:usd(D.capitalBruto??D.aportes),sub:D.capital?`${D.capital.tramos.filter(t=>t.estado==='recibido').length} de ${D.capital.tramos.length} tramos`:''},
+    {lbl:'PnL total',val:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span>`,sub:(D.aportes>0?`${sgn(D.pnl/D.aportes*100,1,'%')} sobre lo invertido`:'')+(D.pnlSplit?` · tokens <span class="${cls(D.pnlSplit.tokens)}">${sgn(D.pnlSplit.tokens)}</span> · perps <span class="${cls(D.pnlSplit.perps)}">${sgn(D.pnlSplit.perps)}</span>`:'')},
+    {lbl:'Rendimiento',val:D.perf?`<span class="${cls(D.perf.twr)}">${sgn(D.perf.twr,2,'%')}</span>`:'—',sub:D.perf?(D.perf.umbral?`Tesoro ${sgn(D.perf.umbral.rinde,2,'%')} · `:'')+`S&P ${sgn(D.perf.bench.SP500,1,'%')} · desde el inicio`:''},
+    {lbl:'Capital aportado',val:usd(D.capitalBruto??D.aportes),sub:D.capital?`${D.capital.tramos.filter(t=>t.estado==='recibido').length} de ${D.capital.tramos.length} tramos · en el mercado ${usd(D.aportes)}`:''},
   ];
   document.getElementById('kpis').innerHTML=k.map(x=>`<div class="kpi ${x.cls||''}"><div class="lbl">${x.lbl}</div><div class="val num">${x.val}</div><div class="sub num">${x.sub}</div></div>`).join('');
 }
@@ -672,7 +672,7 @@ function renderStory(){
   const tot=last.reduce((a,d)=>a+B[d].total,0);
   const c={};
   for(const d of last){for(const [g,v] of Object.entries(B[d].tokens)) c[g]=(c[g]||0)+v; for(const [m,v] of Object.entries(B[d].perps.byMarket||{})) c['perp:'+m]=(c['perp:'+m]||0)+v; if(B[d].otros) c['__otros']=(c['__otros']||0)+B[d].otros;}
-  const label=k=>{if(k==='__otros') return 'puentes y comisiones'; if(k.startsWith('perp:')){const m=k.slice(5), o=D.openPerps.find(p=>p.name===m); return `perps de ${m}${o?` (${o.side} abierto)`:''}`;} const p=(D.positions||[]).find(x=>x.g===k); return p?.name||k;};
+  const label=k=>{if(k==='__otros') return 'puentes y comisiones'; if(k.startsWith('perp:')) return `perps de ${k.slice(5)}`; const p=(D.positions||[]).find(x=>x.g===k); return p?.name||k;};
   const items=Object.entries(c).filter(([,v])=>Math.abs(v)>=1);
   const pos=items.filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]).slice(0,2), neg=items.filter(([,v])=>v<0).sort((a,b)=>a[1]-b[1]).slice(0,2);
   const list=l=>l.map(([k,v])=>`${esc(label(k))} <b class="${cls(v)}">${sgn(v)}</b>`).join(' y ');
@@ -682,12 +682,12 @@ function renderStory(){
   const spotOpen=(D.positions||[]).filter(p=>p.status==='abierta'&&p.val>=50).length;
   document.getElementById('storyHint').textContent=`${dt(Date.parse(last[0]+'T12:00:00Z'),{day:'numeric',month:'short'})} – hoy`;
   const pct=NAV-tot>0?tot/(NAV-tot)*100:null;
-  const best=pos.filter(([k])=>!k.startsWith('perp:')&&k!=='__otros').map(([k])=>esc(label(k)));
+  const best=pos.filter(([k])=>k!=='__otros');
   const nOpen=D.openPerps.length;
   document.getElementById('story').innerHTML=
-   `<p>Últimos 7 días: <b class="${cls(tot)}">${pct!=null?sgn(pct,1,'%'):sgn(tot)}</b> · Desde el inicio: <b class="${cls(P?.twr)}">${P?sgn(P.twr,1,'%'):'—'}</b>.</p>`+
-   (best.length?`<p>Lo mejor de la semana: ${best.join(' y ')}.</p>`:'')+
-   `<p>Hoy el fondo está ${R?`${fmt(R.cashPct,0)}% en stablecoins`:'invertido'}${nOpen?`, con ${nOpen===1?'1 posición abierta':nOpen+' posiciones abiertas'} en perps (${D.openPerps.map(p=>esc(p.name)).join(', ')})`:''}.</p>`;
+   `<p>En los últimos 7 días el fondo ${tot>=0?'ganó':'perdió'} <b class="${cls(tot)}">${usd(Math.abs(tot))}</b>${pct!=null?` (<b class="${cls(tot)}">${sgn(pct,1,'%')}</b>)`:''}.${best.length?` Lo que más sumó: ${list(best)}.`:''}</p>`+
+   `<p>Desde el inicio rinde <b class="${cls(P?.twr)}">${P?sgn(P.twr,1,'%'):'—'}</b>${P?`, contra ${P.umbral?`${sgn(P.umbral.rinde,2,'%')} del bono del Tesoro y `:''}${sgn(P.bench.SP500,1,'%')} del S&P 500 en el mismo período`:''}.</p>`+
+   `<p>Hoy: ${R?`${fmt(R.cashPct,0)}% en stablecoins`:'—'}${nOpen?` y ${nOpen===1?'1 posición abierta':nOpen+' posiciones abiertas'} en perps (${D.openPerps.map(p=>esc(p.name)).join(', ')})`:''}.</p>`;
 }
 
 // ---------- capital: tranches, entry costs and the route of the money
