@@ -4,6 +4,8 @@ Tracker de solo lectura del portfolio del fondo. Un proceso de GitHub Actions le
 
 - Las direcciones y la contraseña están en los *secrets* del repositorio, no en el código.
 - Los datos publicados están cifrados (AES-GCM, clave derivada con PBKDF2). Los logs del workflow no muestran direcciones ni saldos.
+- Se actualiza cada 10 minutos. Los precios históricos se refrescan una vez por hora.
+- La página se publica directo desde el workflow (GitHub Pages con fuente "GitHub Actions"); el estado cifrado vive en la rama `estado`, que se sobrescribe en cada corrida para que el repo no crezca.
 - Para forzar una actualización: pestaña Actions → "Actualizar tracker" → Run workflow.
 
 ## Archivos

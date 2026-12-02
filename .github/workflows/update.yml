@@ -1,34 +1,52 @@
 name: Actualizar tracker
+# Cada 10 minutos (GitHub permite como mínimo cada 5; en horas de carga puede atrasarse unos minutos).
+# La página se publica directo desde acá (sin commits de datos) y el estado cifrado se guarda en la rama
+# "estado", que se sobrescribe en cada corrida, así el repo no crece.
 on:
   schedule:
-    - cron: '7 * * * *'
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 permissions:
   contents: write
+  pages: write
+  id-token: write
 concurrency:
   group: tracker
   cancel-in-progress: false
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Traer el estado anterior
+        run: |
+          if git fetch -q --depth=1 origin estado; then git show FETCH_HEAD:state.enc.json > state.enc.json; else echo "Sin rama estado: se usa el del repo"; fi
       - name: Leer wallets y actualizar datos
         run: node collector/collect.mjs
         env:
           TRACKER_PASSWORD: ${{ secrets.TRACKER_PASSWORD }}
           WALLETS_JSON: ${{ secrets.WALLETS_JSON }}
           HISTORY_START: ${{ vars.HISTORY_START }}
-          RUN_BUDGET_MIN: '8'
-      - name: Guardar datos
+          RUN_BUDGET_MIN: '7'
+      - name: Guardar el estado (rama estado, un solo commit)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git config user.name "tracker-bot"
-          git config user.email "tracker-bot@users.noreply.github.com"
-          git add docs/data.json state.enc.json
-          git diff --cached --quiet || git commit -m "Actualizar datos"
-          git pull --rebase -X theirs origin main || true
-          git push
+          mkdir -p "$RUNNER_TEMP/estado" && cp state.enc.json "$RUNNER_TEMP/estado/" && cd "$RUNNER_TEMP/estado"
+          git init -q -b estado
+          git add state.enc.json
+          git -c user.name="tracker-bot" -c user.email="tracker-bot@users.noreply.github.com" commit -q -m "Estado cifrado"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" estado
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - id: deploy
+        uses: actions/deploy-pages@v4

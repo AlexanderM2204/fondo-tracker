@@ -115,7 +115,15 @@ log(`Tenencias valuadas: ${H.length}`);
 const firstT = Math.min(Date.now(), ...events.map((e) => e.t).filter(Boolean));
 const histFrom = Math.max(state.startMs, firstT) - 6 * 3600e3;
 const keysNeeded = new Set([...H.map((h) => h.key), ...events.flatMap((e) => [...e.ins, ...e.outs].map(([k]) => k)), ...events.filter((e) => e.feeKey).map((e) => e.feeKey)]);
-await timed('Precios históricos', async () => { for (const k of keysNeeded) { try { await ensureHistory(k, histFrom); } catch (e) { warn(`Precio histórico ${TOK[k]?.sym}: ${e.message}`); } } });
+// Historical prices are the slow part (GeckoTerminal rate limits): refresh them once an hour, or when a token
+// appears that has no history yet. In between, the cached series are used (current prices are always live).
+{
+  const stale = !state.lastPriceHistory || Date.now() - state.lastPriceHistory > 55 * 60e3 || process.env.FORCE_PRICE_HISTORY;
+  const missing = [...keysNeeded].filter((k) => !hasHistory(k) && TOK[k]);
+  const todo = stale ? [...keysNeeded] : missing.filter((k) => !(state.noHistory || []).includes(k));
+  await timed(stale ? 'Precios históricos' : 'Precios históricos (solo nuevos)', async () => { for (const k of todo) { try { await ensureHistory(k, histFrom); } catch (e) { warn(`Precio histórico ${TOK[k]?.sym}: ${e.message}`); } } });
+  if (stale) { state.lastPriceHistory = Date.now(); state.noHistory = [...keysNeeded].filter((k) => !hasHistory(k)); }
+}
 
 // prices implied by the fund's own swaps, for tokens without a price history source
 for (const e of events) {

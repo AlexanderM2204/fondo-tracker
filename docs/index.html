@@ -300,7 +300,7 @@ document.getElementById('logout').addEventListener('click',()=>{store.del('fa_pw
 (async()=>{const pw=store.get('fa_pw'); if(!pw) return; try{D=await load(pw);PW=pw;start()}catch{store.del('fa_pw')}})();
 
 let started=false;
-function start(){gate.hidden=true; app.hidden=false; render(); if(!started){started=true; setInterval(async()=>{try{D=await load(PW);render()}catch{}},10*60*1000);}}
+function start(){gate.hidden=true; app.hidden=false; render(); if(!started){started=true; setInterval(async()=>{try{D=await load(PW);render()}catch{}},2*60*1000);}}
 
 // ---------- logos
 const LOGO={};
