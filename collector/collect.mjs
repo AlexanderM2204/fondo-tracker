@@ -9,6 +9,8 @@ import { hyperliquidWallet, closedPositions, hlTokenKey } from './lib/hyperliqui
 import { CHAINS, EXPLORERS, evmBalances, evmHistory } from './lib/evm.mjs';
 import { solanaWallet, solKey, SOL_MINT } from './lib/solana.mjs';
 import { groupMeta, MANUAL_TOKENS } from './lib/meta.mjs';
+import { tokenPositions, dailyBreakdown } from './lib/pnl.mjs';
+import { hlPost } from './lib/tokens.mjs';
 
 const PASSWORD = process.env.TRACKER_PASSWORD;
 const WALLETS = JSON.parse(process.env.WALLETS_JSON || '[]');
@@ -197,7 +199,7 @@ for (const e of events) {
       const diff = Math.abs(o.usd - i.usd), gap = Math.abs(i.t - o.t);
       if (diff <= Math.max(3, 0.03 * o.usd) && (!best || gap < best.gap)) best = { o, diff, gap };
     }
-    if (best) { best.o.matched = i.matched = true; best.o.internal = i.internal = true; i.pair = best.o.net; best.o.pair = i.net; }
+    if (best) { best.o.matched = i.matched = true; best.o.internal = i.internal = true; i.pair = best.o.net; best.o.pair = i.net; i.pairOut = best.o; best.o.pairIn = i; }
   }
 }
 const flows = events.filter((e) => (e.type === 'in' || e.type === 'out') && !e.internal && !e.income && !e.ignored && e.usd >= 1)
@@ -208,36 +210,22 @@ for (const e of events) if ((e.type === 'in' || e.type === 'out') && !e.internal
 const APORTES = flows.reduce((a, f) => a + f.usd, 0);
 const aportesUntil = (t) => flows.reduce((a, f) => a + (f.t <= t ? f.usd : 0), 0);
 
-// ------------------------------------------------------------------ cost basis (per symbol group, all networks)
-const cost = {}; // group -> { qty, cost, buys }
-{
-  const ordered = events.filter((e) => !e.ignored).sort((a, b) => a.t - b.t);
-  const C = (g) => (cost[g] ||= { qty: 0, cost: 0, buys: 0 });
-  for (const e of ordered) {
-    if (e.type === 'perp') continue;
-    const isSwap = e.type === 'swap';
-    if (!isSwap && e.internal) continue;
-    const paid = isSwap ? e.usdOut || e.usdIn : null;
-    const inVal = e.usdIn || 1;
-    for (const [k, q] of e.ins) {
-      const g = TOK[k]?.group; if (!g || isStableGroup(g)) continue;
-      const c = C(g);
-      const v = isSwap ? paid * ((q * (pxAt(k, e.t) || 0)) / inVal || 1 / e.ins.length) : q * (pxAt(k, e.t) || 0);
-      c.qty += q; c.cost += v; if (isSwap) c.buys++;
-    }
-    for (const [k, q] of e.outs) {
-      const g = TOK[k]?.group; if (!g || isStableGroup(g)) continue;
-      const c = C(g); if (c.qty <= 0) continue;
-      const avg = c.cost / c.qty, sold = Math.min(q, c.qty);
-      c.qty -= sold; c.cost -= avg * sold;
-    }
-  }
-}
-
 // ------------------------------------------------------------------ perps
 const levSeen = Object.assign({}, ...Object.values(state.hl).map((s) => s.lev || {}));
+{
+  // leverage setting per market (for % on margin of closed trades), from Hyperliquid's activeAssetData; cached
+  state.levSet ||= {};
+  const coins = [...new Set(fills.filter((f) => !(f.coin.startsWith('@') || f.coin.includes('/'))).map((f) => f.coin))];
+  for (const c of coins) {
+    if (levSeen[c] == null && state.levSet[c] == null) {
+      for (const w of evmWallets) { try { const a = await hlPost({ type: 'activeAssetData', user: w.address, coin: c }); if (a?.leverage?.value) { state.levSet[c] = a.leverage.value; break; } } catch {} }
+    }
+    if (levSeen[c] == null && state.levSet[c] != null) levSeen[c] = state.levSet[c];
+  }
+}
 const { closed, openSince } = closedPositions(fills.sort((a, b) => a.t - b.t), funding, levSeen);
 for (const p of openPerps) p.since = openSince[p.coin]?.open || null;
+for (const p of closed) { const margin = p.lev ? p.entry * p.size / p.lev : null; p.margin = margin; p.pct = margin ? p.net / margin * 100 : p.net / (p.entry * p.size) * 100; p.pctBasis = margin ? 'margen' : 'nocional'; }
 const perpFees = fills.filter((f) => !(f.coin.startsWith('@') || f.coin.includes('/'))).reduce((a, f) => a + f.fee, 0);
 const perpClosedPnl = fills.filter((f) => !(f.coin.startsWith('@') || f.coin.includes('/'))).reduce((a, f) => a + f.cpnl, 0);
 const fundingTotal = funding.reduce((a, f) => a + f.usdc, 0);
@@ -308,6 +296,18 @@ const daily = {};
   if (days.length) { const d = days[0], fl = flows.filter((f) => dayKey(f.t) === d).reduce((a, f) => a + f.usd, 0); daily[d] = round(ends[d] - fl, 2); }
 }
 
+// ------------------------------------------------------------------ PnL by token and daily breakdown
+const positions = tokenPositions(events, H);
+const posOf = Object.fromEntries(positions.map((p) => [p.g, p]));
+const perpFills = fills.filter((f) => !(f.coin.startsWith('@') || f.coin.includes('/'))).sort((a, b) => a.t - b.t);
+await timed('Precios de perps (desglose diario)', async () => {
+  for (const c of new Set(perpFills.map((f) => f.coin))) { const t = reg('perp|' + c, { net: 'Hyperliquid', sym: c, group: 'PERP:' + c, hlPerpCoin: c }); await ensureHistory(t.key, DAY0 - 3600e3); }
+});
+const dailyBreak = dailyBreakdown({ events, holdings: H, day0: DAY0, now, perpFills, funding, perpMarks: (coin, T) => pxAt('perp|' + coin, T), openPerps, pnlTotal: NAV - APORTES });
+for (const [d, b] of Object.entries(dailyBreak)) daily[d] = b.total; // the calendar shows the attributed daily PnL
+const perpsTotal = realized + unreal;
+const tokensTotal = positions.reduce((a, p) => a + p.total, 0);
+
 // ------------------------------------------------------------------ tokens (aggregated by symbol group)
 const BLOCK_STOCK = /xstock|tokenized stock|stock token|ondo global markets|\(ondo tokenized\)|backed .* stock/i;
 function blockOf(g, t, man) {
@@ -327,18 +327,25 @@ for (const [g, rows] of Object.entries(groups)) {
   const m = metaOf[g];
   const qty = rows.reduce((a, r) => a + r.qty, 0), val = rows.reduce((a, r) => a + r.val, 0);
   const main = rows.slice().sort((a, b) => b.val - a.val)[0];
-  const c = cost[g];
-  const avg = c && c.qty > 0 && c.cost > 0 ? c.cost / c.qty : null;
   const block = blockOf(g, TOK[main.key], MANUAL_TOKENS[g]);
-  const pnl = avg != null && block !== 'cash' ? (main.px - avg) * qty : null;
+  const ps = block !== 'cash' ? posOf[g] : null;
+  const avg = ps?.avgCost ?? null;
+  const pnl = ps ? ps.total : null;
   tokens.push({
     g, sym: g, name: m.name, cat: m.cat || ({ cash: 'Stablecoin', stocks: 'Acción tokenizada', crypto: 'Cripto' })[block], block,
     logo: m.logo, web: m.web, x: m.x, chart: m.chart, expl: m.expl, desc: m.desc, descAuto: m.descAuto,
-    px: main.px, ch: main.ch, qty, val, avg, pnl, pnlPct: pnl != null ? pnl / (avg * qty) * 100 : null,
+    px: main.px, ch: main.ch, qty, val, avg, pnl, pnlPct: ps?.pct ?? null, pos: ps || null,
     per: rows.map((r) => ({ net: r.net, wallet: r.wallet, qty: r.qty, val: r.val, note: r.note || null })).sort((a, b) => b.val - a.val),
   });
 }
 tokens.sort((a, b) => b.val - a.val);
+const closedMeta = {};
+for (const p of positions) {
+  if (groups[p.g]) continue;
+  const keys = Object.values(TOK).filter((t) => t.group === p.g).map((t) => t.key);
+  closedMeta[p.g] = await groupMeta(p.g, keys, state.meta, []);
+}
+const positionsOut = positions.map((p) => { const m = metaOf[p.g] || closedMeta[p.g] || {}; return { ...p, name: m.name || p.g, logo: m.logo || null, chart: m.chart || null }; });
 if (missingDesc.length) warn(`Tokens sin resumen en español (se muestra la descripción automática): ${[...new Set(missingDesc)].join(', ')}. Completar collector/tokens-es.json`);
 
 // ------------------------------------------------------------------ history list for the page
@@ -398,6 +405,8 @@ const data = {
   nav: NAV, byBlock, aportes: APORTES, pnl: NAV - APORTES,
   d24: perf(864e5), d7: perf(7 * 864e5),
   perpStats: { realized, unreal, fees: perpFees, funding: fundingTotal, closedPnl: perpClosedPnl, wins: winners, closedCount: closed.length },
+  pnlSplit: { perps: perpsTotal, tokens: tokensTotal, otros: NAV - APORTES - perpsTotal - tokensTotal },
+  positions: positionsOut, dailyBreak,
   tokens, perpAccounts, openPerps, closedPerps: closed.slice(0, 500),
   txs, series, daily, flows: flows.map((f) => ({ ...f, usd: round(f.usd, 2) })),
   nets: Object.values(nets).map((n) => ({ net: n.net, val: n.val, tokens: [...n.tokens], perps: !!n.perps })).sort((a, b) => b.val - a.val),
@@ -408,7 +417,7 @@ fs.mkdirSync(OUT_DIR, { recursive: true });
 fs.writeFileSync(`${OUT_DIR}/data.json`, JSON.stringify(await encryptJSON(data, PASSWORD)));
 fs.writeFileSync(STATE_FILE, JSON.stringify(await encryptJSON(state, PASSWORD)));
 // Plain-text debug copy: local only, never inside the repository and never on CI.
-if (process.env.DEBUG_PLAIN && !process.env.CI && !process.env.GITHUB_ACTIONS && !new URL('file://' + process.env.DEBUG_PLAIN).pathname.startsWith(process.cwd())) fs.writeFileSync(process.env.DEBUG_PLAIN, JSON.stringify({ recon: globalThis.__reconDebug, data, events: events.map((e) => ({ ...e, ins: e.ins.map(([k, q]) => [k, q]), outs: e.outs })) }, null, 1));
+if (process.env.DEBUG_PLAIN && !process.env.CI && !process.env.GITHUB_ACTIONS && !new URL('file://' + process.env.DEBUG_PLAIN).pathname.startsWith(process.cwd())) fs.writeFileSync(process.env.DEBUG_PLAIN, JSON.stringify({ recon: globalThis.__reconDebug, data, events: events.map(({ pairIn, pairOut, ...e }) => ({ ...e, ins: e.ins.map(([k, q]) => [k, q]), outs: e.outs })) }, null, 1));
 log('Tiempo por fuente:');
 for (const x of timings) log(`  ${x.name.padEnd(28)} ${(x.ms / 1000).toFixed(1).padStart(6)} s  ${String(x.req).padStart(5)} pedidos`);
 if (Object.keys(rateLimited).length) log('Respuestas 429 (se reintentó con espera): ' + Object.entries(rateLimited).map(([h, n]) => `${h} ${n}`).join(', '));

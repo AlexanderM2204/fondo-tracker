@@ -133,6 +133,7 @@ async function gtOhlcv(net, pool, token, from, to) {
 
 // How to get history for a token: HL perp/spot candles or a GeckoTerminal pool.
 function histSource(t) {
+  if (t.hlPerpCoin) return { kind: 'hl', coin: t.hlPerpCoin };
   const g = t.group;
   if (isStableGroup(g) && t.stableOk !== false) return { kind: 'const' };
   if (HL.mids[g] && !g.startsWith('@')) return { kind: 'hl', coin: g };
