@@ -196,6 +196,16 @@ td a.ext{color:var(--fg-3);text-decoration:none;font-size:12px}
 .step .what{font-size:13.5px;line-height:1.45}
 .step .sub{font-size:11.5px;color:var(--fg-3);margin-top:2px}
 .step .amt{text-align:right;font-size:12.5px;white-space:nowrap}
+.glsec{margin-top:18px}
+.glsec h3{margin:0;font-size:17px;font-weight:600}
+.glsec .gsub{color:var(--fg-3);font-size:12.5px;margin:3px 0 8px}
+.glsec .tag{margin-left:8px;vertical-align:middle}
+.glgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}
+.glterm{padding:11px 0;border-top:1px solid var(--line)}
+.glterm b{display:block;font-size:14.5px;color:var(--fg);margin-bottom:3px}
+.glterm span{color:var(--fg-2);font-size:13.5px;line-height:1.5}
+.glterm mark{background:rgba(197,232,154,.25);color:inherit;border-radius:3px;padding:0 1px}
+@media (max-width:700px){.glgrid{grid-template-columns:1fr}}
 .pb{display:grid;grid-template-columns:minmax(0,210px) minmax(0,1fr) 92px 66px;gap:12px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line);cursor:pointer;border-radius:6px}
 .pb:last-child{border-bottom:none}
 @media (hover:hover){.pb:hover{background:rgba(255,255,255,.02)}}
@@ -290,6 +300,7 @@ body.noscroll{overflow:hidden}
     <button role="tab" data-tab="historial" aria-selected="false">Historial</button>
     <button role="tab" data-tab="capital" aria-selected="false">Capital</button>
     <button role="tab" data-tab="redes" aria-selected="false">Redes y wallets</button>
+    <button role="tab" data-tab="glosario" aria-selected="false">Glosario</button>
   </nav>
 
   <!-- RESUMEN -->
@@ -363,6 +374,15 @@ body.noscroll{overflow:hidden}
   <section data-view="redes" hidden style="display:flex;flex-direction:column;gap:16px">
     <div class="panel"><div class="ph"><h2>Por red</h2><span class="hint">valor y tokens en cada blockchain</span></div><div class="tw"><table id="netsTable"></table></div></div>
     <div class="panel"><div class="ph"><h2>Wallets</h2><span class="hint">direcciones públicas, verificables en cada red</span></div><div class="wallets" id="wallets"></div></div>
+  </section>
+
+  <!-- GLOSARIO -->
+  <section data-view="glosario" hidden>
+    <div class="panel">
+      <div class="ph"><div><h2>Glosario</h2><div class="hint" style="margin-top:4px">El lenguaje que usamos al operar en cripto y en bolsa, explicado en simple.</div></div><input class="search" id="glQ" type="search" placeholder="Buscar un término…" aria-label="Buscar un término"></div>
+      <div class="filters" id="glSec" style="margin-bottom:6px"></div>
+      <div id="glBody"><div class="empty-note">Cargando…</div></div>
+    </div>
   </section>
 
   <details class="warn" id="warnBox" hidden><summary>Avisos de datos</summary><ul id="warnList"></ul></details>
@@ -582,7 +602,25 @@ function renderNets(){
 // ---------- tabs
 document.getElementById('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b) go(b.dataset.tab)});
 document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
-function go(tab){document.querySelectorAll('#tabs button').forEach(x=>x.setAttribute('aria-selected',x.dataset.tab===tab));document.querySelectorAll('[data-view]').forEach(s=>s.hidden=s.dataset.view!==tab);if(tab==='resumen') draw();}
+// ---------- glossary (docs/glosario.json): sections, search
+let GL=null, glSec='all', glQ='';
+async function loadGlossary(){ if(GL) return; try{ const r=await fetch('glosario.json?t='+Date.now(),{cache:'no-store'}); GL=await r.json(); }catch{ document.getElementById('glBody').innerHTML='<div class="empty-note">No se pudo cargar el glosario.</div>'; return; }
+  const el=document.getElementById('glSec');
+  el.innerHTML=[['all','Todo']].concat(GL.secciones.map(x=>[x.id,x.titulo])).map(([id,n])=>`<button type="button" data-g="${esc(id)}" aria-pressed="${id==='all'}">${esc(n)}</button>`).join('');
+  el.onclick=e=>{const b=e.target.closest('button');if(!b)return;glSec=b.dataset.g;el.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));renderGlossary()};
+  renderGlossary();
+}
+const norm=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+function renderGlossary(){
+  if(!GL) return;
+  const q=norm(glQ.trim());
+  const hl=t=>{ if(!q) return esc(t); const n=norm(t); let out='',i=0,j; while((j=n.indexOf(q,i))>=0){ out+=esc(t.slice(i,j))+'<mark>'+esc(t.slice(j,j+q.length))+'</mark>'; i=j+q.length; } return out+esc(t.slice(i)); };
+  const secs=GL.secciones.filter(x=>glSec==='all'||x.id===glSec).map(x=>({...x,terminos:x.terminos.filter(t=>!q||norm(t.t+' '+t.d).includes(q))})).filter(x=>x.terminos.length);
+  document.getElementById('glBody').innerHTML=secs.length?secs.map(x=>`<div class="glsec"><h3>${esc(x.titulo)}${x.agregada?'<span class="tag">propio del tracker</span>':''}</h3><div class="gsub">${esc(x.bajada)}</div><div class="glgrid">${x.terminos.map(t=>`<div class="glterm"><b>${hl(t.t)}</b><span>${hl(t.d)}</span></div>`).join('')}</div></div>`).join(''):'<div class="empty-note">No hay términos que coincidan con la búsqueda.</div>';
+}
+document.getElementById('glQ').addEventListener('input',e=>{glQ=e.target.value;renderGlossary()});
+
+function go(tab){document.querySelectorAll('#tabs button').forEach(x=>x.setAttribute('aria-selected',x.dataset.tab===tab));document.querySelectorAll('[data-view]').forEach(s=>s.hidden=s.dataset.view!==tab);if(tab==='resumen') draw(); if(tab==='glosario') loadGlossary();}
 
 // ---------- performance vs market: US$ 100 on day 0
 const SER=[{k:'fund',n:'Fondo',c:'#C5E89A',w:2.6},{k:'TBILL',n:'Tesoro EE.UU. (umbral)',c:'#F2D27A',w:1.6,dash:'5 4'},{k:'SP500',n:'S&P 500',c:'#D7DEE6',w:1.3},{k:'NDX',n:'Nasdaq 100',c:'#B48CF2',w:1.3},{k:'BTC',n:'BTC',c:'#F7931A',w:1.3},{k:'ETH',n:'ETH',c:'#8FA3E8',w:1.3},{k:'HYPE',n:'HYPE',c:'#5FE3C8',w:1.3}];

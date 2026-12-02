@@ -1,0 +1,335 @@
+{
+ "titulo": "Glosario",
+ "bajada": "El lenguaje que usamos al operar en cripto y en bolsa, explicado en simple.",
+ "actualizado": "Diciembre 2026",
+ "secciones": [
+  {
+   "id": "basico",
+   "titulo": "Lo básico de cripto",
+   "bajada": "Las palabras de todos los días en cripto.",
+   "agregada": false,
+   "terminos": [
+    {
+     "t": "Wallet (billetera)",
+     "d": "Donde están los fondos. Es una app que muestra los saldos y desde la que se opera."
+    },
+    {
+     "t": "Dirección",
+     "d": "El número de cuenta de una wallet, como un CBU. Con ella cualquiera puede ver los saldos, pero no mover la plata."
+    },
+    {
+     "t": "Exchange / DEX",
+     "d": "Lugar donde se compra y se vende. Un exchange como Binance guarda los fondos; un DEX como Jupiter opera directo desde la wallet."
+    },
+    {
+     "t": "Token",
+     "d": "Cualquier activo que vive en cripto: una moneda, un dólar digital o una acción tokenizada."
+    },
+    {
+     "t": "Stablecoin",
+     "d": "Dólar digital: siempre vale 1 dólar. USDC y USDT son las más usadas. Es el “efectivo” del fondo."
+    },
+    {
+     "t": "Altcoins",
+     "d": "Todas las criptomonedas que no son bitcoin."
+    },
+    {
+     "t": "Memecoin",
+     "d": "Token sin un uso concreto que se mueve por comunidad y moda. Muy volátil."
+    },
+    {
+     "t": "On-chain",
+     "d": "Operar directamente en la blockchain, desde una wallet, en vez de en un banco o un broker."
+    },
+    {
+     "t": "Market cap",
+     "d": "Lo que vale en total un proyecto o una empresa: precio por cantidad de tokens o acciones. Sirve para comparar tamaños."
+    },
+    {
+     "t": "Volumen",
+     "d": "Cuánto se compró y vendió de un activo en un período. Mucho volumen suele confirmar un movimiento."
+    },
+    {
+     "t": "Liquidez",
+     "d": "Qué tan fácil es comprar o vender sin mover el precio. Más liquidez, mejor precio para órdenes grandes."
+    },
+    {
+     "t": "Ballena (whale)",
+     "d": "Inversor con tanto capital que sus compras o ventas pueden mover el precio."
+    }
+   ]
+  },
+  {
+   "id": "acciones",
+   "titulo": "Acciones tokenizadas",
+   "bajada": "Cómo se opera la bolsa desde cripto.",
+   "agregada": false,
+   "terminos": [
+    {
+     "t": "Acción tokenizada",
+     "d": "Token que sigue el precio de una acción real, como Tesla o Nvidia. Se compra y se vende desde una wallet."
+    },
+    {
+     "t": "ETF",
+     "d": "Una sola inversión que reúne muchas acciones. Por ejemplo, el SPY replica el S&P 500."
+    },
+    {
+     "t": "Emisor",
+     "d": "Empresa que crea la acción tokenizada y tiene la acción real que la respalda. Las principales son Ondo, xStocks y Robinhood."
+    },
+    {
+     "t": "Mercado 24/7",
+     "d": "Las acciones tokenizadas se pueden operar a toda hora, también los fines de semana, cuando la bolsa está cerrada."
+    },
+    {
+     "t": "Gap",
+     "d": "Salto de precio entre el cierre de un día y la apertura del siguiente. Pasa mucho los lunes, después de noticias del fin de semana."
+    },
+    {
+     "t": "Earnings (balances)",
+     "d": "Resultados trimestrales que publican las empresas. Suelen mover mucho el precio de la acción."
+    },
+    {
+     "t": "Spread",
+     "d": "Diferencia entre el precio de compra y el de venta. Cuanto más se opera un activo, más chica."
+    },
+    {
+     "t": "Slippage",
+     "d": "Diferencia entre el precio que esperabas y el que terminás pagando, sobre todo en órdenes grandes."
+    }
+   ]
+  },
+  {
+   "id": "mercado",
+   "titulo": "El lenguaje del mercado",
+   "bajada": "Cómo hablamos de lo que hace el precio.",
+   "agregada": false,
+   "terminos": [
+    {
+     "t": "Bull / bear",
+     "d": "Bull (alcista) es un mercado que sube; bear (bajista), uno que baja. También se dice de una opinión: “estoy bullish con Nvidia”."
+    },
+    {
+     "t": "Rally / corrección",
+     "d": "Rally es una suba fuerte y sostenida. Corrección, una baja después de una suba."
+    },
+    {
+     "t": "Pump / dump",
+     "d": "Suba o caída brusca en poco tiempo."
+    },
+    {
+     "t": "Dip",
+     "d": "Una baja de precio. “Comprar el dip” es aprovecharla para entrar más barato."
+    },
+    {
+     "t": "ATH (all-time high)",
+     "d": "El precio más alto en la historia de un activo."
+    },
+    {
+     "t": "Soporte / resistencia",
+     "d": "Niveles de precio donde el activo suele frenar su caída (soporte) o su suba (resistencia)."
+    },
+    {
+     "t": "Breakout",
+     "d": "Cuando el precio rompe una resistencia y sigue de largo. Suele marcar el inicio de un movimiento."
+    },
+    {
+     "t": "Narrativa",
+     "d": "La historia que el mercado está comprando en un momento: AI, acciones tokenizadas, energía. El capital sigue a las narrativas."
+    },
+    {
+     "t": "Catalizador",
+     "d": "Algo que puede mover un precio: un balance, una noticia, un lanzamiento o una decisión de tasas."
+    },
+    {
+     "t": "Momentum",
+     "d": "Cuando un activo viene moviéndose con fuerza en una dirección y tiende a seguir así."
+    },
+    {
+     "t": "FOMO / FUD",
+     "d": "FOMO es el miedo a quedarse afuera de una suba. FUD, el miedo o las dudas que se instalan y hacen vender."
+    },
+    {
+     "t": "Alpha",
+     "d": "Una información o lectura que da ventaja antes que el resto del mercado."
+    }
+   ]
+  },
+  {
+   "id": "operaciones",
+   "titulo": "Operaciones",
+   "bajada": "Cómo se arma y se maneja un trade.",
+   "agregada": false,
+   "terminos": [
+    {
+     "t": "Spot",
+     "d": "Comprar el activo directamente, sin préstamo. Si baja, se puede esperar: no hay liquidación."
+    },
+    {
+     "t": "Long / short",
+     "d": "Long es apostar a que sube. Short, a que baja."
+    },
+    {
+     "t": "Entrada y salida",
+     "d": "El precio al que se abre una posición y el precio al que se cierra."
+    },
+    {
+     "t": "Stop loss",
+     "d": "Precio de salida automática si el trade va en contra, para cortar la pérdida a tiempo."
+    },
+    {
+     "t": "Take profit",
+     "d": "Precio de salida automática cuando el trade llega al objetivo, para asegurar la ganancia."
+    },
+    {
+     "t": "Holdear",
+     "d": "Mantener una posición en el tiempo, sin vender por movimientos de corto plazo."
+    },
+    {
+     "t": "Day trade / swing trade",
+     "d": "Day trade se abre y se cierra en el día. Swing trade dura de días a semanas."
+    },
+    {
+     "t": "DCA",
+     "d": "Comprar de a partes en distintos momentos en lugar de todo junto, para promediar el precio."
+    },
+    {
+     "t": "Riesgo / retorno",
+     "d": "Cuánto se puede ganar contra cuánto se puede perder en un trade. Se busca que lo primero sea bastante mayor."
+    },
+    {
+     "t": "Rotación",
+     "d": "Pasar capital de una posición o un sector a otro cuando cambia el contexto."
+    },
+    {
+     "t": "Hedge (cobertura)",
+     "d": "Posición que compensa a otra si el mercado se da vuelta. Por ejemplo, un short que protege una cartera comprada."
+    },
+    {
+     "t": "PnL",
+     "d": "Profit and loss: la ganancia o pérdida. Es “no realizada” mientras la posición está abierta y “realizada” cuando se cierra."
+    }
+   ]
+  },
+  {
+   "id": "perps",
+   "titulo": "Perps y apalancamiento",
+   "bajada": "El complemento del spot para trades más cortos.",
+   "agregada": false,
+   "terminos": [
+    {
+     "t": "Perp (perpetuo)",
+     "d": "Contrato que sigue el precio de un activo sin tenerlo. Permite ir long o short y usar apalancamiento."
+    },
+    {
+     "t": "Margen",
+     "d": "La plata propia que se pone como garantía para abrir un perp."
+    },
+    {
+     "t": "Leverage (apalancamiento)",
+     "d": "Multiplicar la posición sobre el margen. Con USD 5.000 a 3x se opera como si fueran USD 15.000."
+    },
+    {
+     "t": "Exposición",
+     "d": "El tamaño real de la posición. Es lo que se gana o se pierde con cada movimiento del precio."
+    },
+    {
+     "t": "Liquidación",
+     "d": "Cierre automático de un perp cuando las pérdidas se comen el margen. Con menos leverage, queda mucho más lejos."
+    },
+    {
+     "t": "Funding",
+     "d": "Pago periódico entre los que van long y los que van short. Puede sumar o restar un poco al resultado."
+    },
+    {
+     "t": "Short squeeze",
+     "d": "Suba fuerte que se da cuando muchos que estaban short tienen que cerrar y comprar al mismo tiempo."
+    },
+    {
+     "t": "Margen aislado / cruzado",
+     "d": "Aislado: cada posición arriesga solo su propio margen. Cruzado: todas comparten el saldo de la cuenta."
+    }
+   ]
+  },
+  {
+   "id": "fondo",
+   "titulo": "El fondo y los sectores",
+   "bajada": "Cómo se sigue el fondo y en qué temas invierte.",
+   "agregada": false,
+   "terminos": [
+    {
+     "t": "Valor del fondo (NAV)",
+     "d": "Lo que vale todo el fondo en dólares en un momento dado. Es la referencia para ver cómo va."
+    },
+    {
+     "t": "Aporte y retiro",
+     "d": "Entrada o salida de dinero del fondo, al valor del momento."
+    },
+    {
+     "t": "Reserva",
+     "d": "Parte del fondo en stablecoins, lista para aprovechar oportunidades."
+    },
+    {
+     "t": "Drawdown",
+     "d": "Caída desde el máximo. Si el fondo llegó a 120.000 y hoy vale 108.000, el drawdown es del 10%."
+    },
+    {
+     "t": "Tracker",
+     "d": "App que muestra en un solo lugar los saldos y las posiciones del fondo, sin poder mover nada."
+    },
+    {
+     "t": "AI tokens",
+     "d": "Proyectos cripto ligados a la inteligencia artificial: agentes, cómputo y datos."
+    },
+    {
+     "t": "RWA (Real World Assets)",
+     "d": "Activos del mundo real llevados a cripto: acciones, bonos, commodities o inmuebles."
+    },
+    {
+     "t": "Altseason",
+     "d": "Período en que las altcoins suben mucho más que bitcoin."
+    }
+   ]
+  },
+  {
+   "id": "tracker",
+   "titulo": "Cómo leer el tracker",
+   "bajada": "Las medidas que usa esta página.",
+   "agregada": true,
+   "terminos": [
+    {
+     "t": "Rendimiento",
+     "d": "Cuánto ganó o perdió el fondo como si hubieras puesto US$ 100 el primer día. No lo mueven los aportes, por eso sirve para comparar con el mercado."
+    },
+    {
+     "t": "Umbral (bono del Tesoro)",
+     "d": "Lo que habría rendido la plata en bonos del Tesoro de EE.UU. en el mismo período. Es el mínimo a superar: recién por encima se cobra comisión de éxito."
+    },
+    {
+     "t": "Tramo",
+     "d": "Cada entrada de capital de los inversores. El fondo se completa en varios tramos hasta llegar al total comprometido."
+    },
+    {
+     "t": "Costos de entrada",
+     "d": "Lo que cuesta pasar los dólares a cripto (comisión de la financiera). Es un costo de hacer negocios: se muestra, pero no se descuenta del rendimiento."
+    },
+    {
+     "t": "Invertido en el mercado",
+     "d": "Lo que efectivamente llegó a las wallets del fondo después de los costos de entrada. Es la base sobre la que se mide el PnL."
+    },
+    {
+     "t": "Puente (bridge)",
+     "d": "Servicio que mueve fondos de una blockchain a otra, por ejemplo de Tron a Solana. Cobra una comisión chica."
+    },
+    {
+     "t": "Gas",
+     "d": "La comisión que cobra cada blockchain por procesar una transacción. Se paga en la moneda de esa red: ETH, SOL, HYPE o TRX."
+    },
+    {
+     "t": "Costo promedio",
+     "d": "Precio promedio al que se compró un token, sumando todas las compras. Contra él se calcula la ganancia o pérdida."
+    }
+   ]
+  }
+ ]
+}
