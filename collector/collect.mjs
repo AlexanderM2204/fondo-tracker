@@ -250,13 +250,17 @@ if (CAPITAL?.tramos?.length) {
     const gas = t0 ? blo.filter((e) => e.t >= t0 - 864e5 && e.t <= nextStart && !e.tranche) : [];
     for (const e of [...got, ...gas]) e.tranche = i + 1;
     const viaBlofin = gas.reduce((a, e) => a + (e.usd || 0), 0);
-    const stayed = got.length ? net - sum - viaBlofin : 0;
+    // If we know how much of the tranche went to BloFin (from BloFin's own history: not visible on-chain), split the
+    // shortfall into "the financiera delivered less" and "BloFin result" (gas bought vs. USDT deposited).
+    const toBlofin = tr.blofin != null ? +tr.blofin : null;
+    const diffFin = got.length && toBlofin != null ? net - sum - toBlofin : 0;
+    const stayed = got.length ? (toBlofin != null ? toBlofin - viaBlofin : net - sum - viaBlofin) : 0;
     tranches.push({
       n: i + 1, nombre: tr.nombre || `Tramo ${i + 1}`, fecha: t0 || (tr.fecha ? Date.parse(tr.fecha + 'T12:00:00-03:00') : null), estado: got.length ? 'recibido' : 'pendiente',
-      bruto: gross, pct, comision: fee, neto: net, llegoTron: sum, viaBlofin, enBlofin: stayed, nota: tr.nota || null,
+      bruto: gross, pct, comision: fee, neto: net, llegoTron: sum, llegoBlofin: toBlofin, diferencia: diffFin, viaBlofin, enBlofin: stayed, nota: tr.nota || null,
       entradas: got.map((e) => ({ t: e.t, usd: e.usd, net: e.net, tx: e.tx })), gas: gas.map((e) => ({ t: e.t, usd: e.usd, net: e.net, label: e.label, ins: e.ins.map(([k, q]) => [TOK[k]?.group || '?', q]) })),
     });
-    if (got.length) { const d = dayKey(t0); entryCosts[d] = (entryCosts[d] || 0) - fee - stayed; lastEnd = got[got.length - 1].t + 1; }
+    if (got.length) { const d = dayKey(t0); entryCosts[d] = (entryCosts[d] || 0) - fee - diffFin - stayed; lastEnd = got[got.length - 1].t + 1; }
   });
 }
 const flows = tranches.filter((t) => t.estado === 'recibido').map((t) => ({ t: t.fecha, usd: t.bruto, net: 'Tron', wallet: null, label: t.nombre, tramo: t.n, inferred: false })).concat(events.filter((e) => (e.type === 'in' || e.type === 'out') && !e.internal && !e.income && !e.ignored && e.usd >= 1)
@@ -515,6 +519,7 @@ for (const n of ['BSC', 'Ethereum', 'Base']) if (nets[n] && chainSources[n]?.sou
 function capitalRoute() {
   const steps = [];
   for (const e of events.filter((x) => x.capital === 'financiera' || x.capital === 'blofin').sort((a, b) => a.t - b.t)) steps.push({ t: e.t, kind: e.capital, to: e.net, usd: round(e.usd || 0, 2), legs: e.ins.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), tx: txUrl(e), tramo: e.tranche || null });
+  for (const tr of tranches) if (tr.estado === 'recibido' && tr.llegoBlofin) steps.push({ t: tr.fecha + 1, kind: 'deposito-blofin', to: 'BloFin', usd: tr.llegoBlofin, legs: [['USDT', tr.llegoBlofin]], tramo: tr.n });
   for (const i of events.filter((x) => x.pairOut).sort((a, b) => a.t - b.t)) {
     const o = i.pairOut;
     steps.push({ t: o.t, kind: 'puente', from: o.net, to: i.net, usdOut: round(o.usd || 0, 2), usdIn: round(i.usd || 0, 2), cost: round((i.usd || 0) - (o.usd || 0), 2), outLegs: o.outs.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), inLegs: i.ins.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), txOut: txUrl(o), txIn: txUrl(i), tIn: i.t });
