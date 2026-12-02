@@ -538,7 +538,7 @@ const data = {
   perpStats: { realized, unreal, fees: perpFees, funding: fundingTotal, closedPnl: perpClosedPnl, wins: winners, closedCount: closed.length },
   pnlSplit: { perps: perpsTotal, tokens: tokensTotal, ingreso: Object.values(entryCosts).reduce((a, x) => a + x, 0), otros: NAV - APORTES - perpsTotal - tokensTotal - Object.values(entryCosts).reduce((a, x) => a + x, 0) },
   capital: CAPITAL ? { objetivo: +CAPITAL.objetivo || null, tramos: tranches, ruta: capitalRoute() } : null,
-  positions: positionsOut, dailyBreak, perf: perfOut, risk: riskOut,
+  positions: positionsOut, dailyBreak, perf: perfOut, risk: { ...riskOut, alerts: [] }, // no alerts on the page
   tokens, perpAccounts, openPerps, closedPerps: closed.slice(0, 500),
   txs, series, daily, flows: flows.map((f) => ({ ...f, usd: round(f.usd, 2) })),
   nets: Object.values(nets).map((n) => ({ net: n.net, val: n.val, tokens: [...n.tokens], perps: !!n.perps })).sort((a, b) => b.val - a.val),

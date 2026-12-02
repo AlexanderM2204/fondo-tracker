@@ -177,12 +177,6 @@ td a.ext{color:var(--fg-3);text-decoration:none;font-size:12px}
 @media (hover:hover){td a.ext:hover{color:var(--fg)}}
 .badge-auto{font-size:11px;color:var(--fg-3);margin-top:6px}
 .flowtag{font-size:10.5px;color:var(--fg-3);margin-left:6px}
-.alertbar{display:flex;gap:12px;align-items:flex-start;border-radius:10px;padding:11px 14px;font-size:13.5px;line-height:1.45}
-.alertbar.alta{background:#2B1515;border:1px solid #6A2A2A;color:#F7C2C2}
-.alertbar.stop{background:#132233;border:1px solid #2D4C6E;color:#BFD8F2}
-.alertbar.media{background:#2A2410;border:1px solid #5A4A14;color:#F2D27A}
-.alertbar b{color:#fff}
-.alertbar .ic{font-weight:700;border:1.5px solid currentColor;border-radius:50%;width:18px;height:18px;display:grid;place-items:center;font-size:11px;flex:none;margin-top:1px}
 .story{font-size:14.5px;line-height:1.65;color:var(--fg-2)}
 .story p{margin:0 0 6px}
 .story b{color:var(--fg);font-weight:600}
@@ -540,8 +534,8 @@ function renderPerps(){
     ['Trades ganadores',ps.closedCount?`${ps.wins} de ${ps.closedCount} · ${fmt(ps.wins/ps.closedCount*100,0)}%`:'—'],['Funding y fees',`<span class="${cls(ps.funding-ps.fees)}">${sgn(ps.funding-ps.fees,0)}</span>`],
   ].map(([l,v])=>`<div class="stat"><div class="lbl">${l}</div><div class="val num">${v}</div></div>`).join('');
   const mkt=(p)=>`<div class="asset">${tokLogo(p.name,{logo:p.logo})}<div><div>${esc(p.name)}-PERP</div><div class="muted" style="font-size:11px">${esc(p.venue)}</div></div></div>`;
-  document.getElementById('openPerps').innerHTML=O.length?`<tr><th>Mercado</th><th>Lado</th><th class="r">Tamaño</th><th class="r">Exposición</th><th class="r">Margen</th><th class="r">Entrada</th><th class="r">Precio actual</th><th class="r">PnL</th><th>Liquidación</th><th>Stop loss / TP</th><th class="r">Funding</th><th>Abierta</th></tr>`+
-  O.map(p=>{const dist=p.liq?Math.abs(p.liq-p.mark)/p.mark:null, col=dist==null?'var(--fg-3)':dist>0.4?'var(--up)':dist>0.2?'var(--s4)':'var(--down)'; return `<tr><td>${mkt(p)}</td><td><span class="side ${p.side}">${p.side==='long'?'Long':'Short'} ${p.lev??''}x</span></td><td class="r num">${fmt(p.size,qd(p.size))}</td><td class="r num">${usd(p.notional)}</td><td class="r num">${usd(p.margin)}</td><td class="r num">${fmt(p.entry,pd(p.entry))}</td><td class="r num">${fmt(p.mark,pd(p.mark))}</td><td class="r num ${cls(p.pnl)}">${sgn(p.pnl)} <span style="opacity:.8">(${p.margin?sgn(p.pnl/p.margin*100,1,'%'):'—'})</span></td><td class="num">${p.liq?`${fmt(p.liq,pd(p.liq))}<span class="liqbar" title="A ${fmt(dist*100,0)}% del precio actual"><span style="width:${Math.min(100,dist*100)}%;background:${col}"></span></span> <span class="muted" style="font-size:11px">${fmt(dist*100,0)}%</span>`:'—'}</td><td class="num">${p.sl?`<div>SL ${fmt(p.sl.px,pd(p.sl.px))} <span class="muted" style="font-size:11px">a ${fmt(p.sl.dist,1)}% · ${sgn(p.sl.pnlAt)}</span></div>`:'<span class="down" style="font-size:12px">Sin stop</span>'}${p.tp?`<div>TP ${fmt(p.tp.px,pd(p.tp.px))} <span class="muted" style="font-size:11px">a ${fmt(p.tp.dist,1)}% · ${sgn(p.tp.pnlAt)}</span></div>`:''}</td><td class="r num ${cls(p.funding)}">${sgn(p.funding,2)}</td><td class="num muted">${p.since?dshort(p.since):'—'}</td></tr>`}).join(''):'<tr><td class="empty-note">No hay posiciones abiertas en este momento.</td></tr>';
+  document.getElementById('openPerps').innerHTML=O.length?`<tr><th>Mercado</th><th>Lado</th><th class="r">Tamaño</th><th class="r">Exposición</th><th class="r">Margen</th><th class="r">Entrada</th><th class="r">Precio actual</th><th class="r">PnL</th><th class="r">Liquidación</th><th class="r">Stop loss</th><th class="r">Take profit</th><th class="r">Funding</th><th>Abierta</th></tr>`+
+  O.map(p=>{const dist=p.liq?Math.abs(p.liq-p.mark)/p.mark:null, col=dist==null?'var(--fg-3)':dist>0.4?'var(--up)':dist>0.2?'var(--s4)':'var(--down)'; return `<tr><td>${mkt(p)}</td><td><span class="side ${p.side}">${p.side==='long'?'Long':'Short'} ${p.lev??''}x</span></td><td class="r num">${fmt(p.size,qd(p.size))}</td><td class="r num">${usd(p.notional)}</td><td class="r num">${usd(p.margin)}</td><td class="r num">${fmt(p.entry,pd(p.entry))}</td><td class="r num">${fmt(p.mark,pd(p.mark))}</td><td class="r num ${cls(p.pnl)}">${sgn(p.pnl)} <span style="opacity:.8">(${p.margin?sgn(p.pnl/p.margin*100,1,'%'):'—'})</span></td><td class="r num">${p.liq?fmt(p.liq,pd(p.liq)):'—'}</td><td class="r num">${p.sl?fmt(p.sl.px,pd(p.sl.px)):'—'}</td><td class="r num">${p.tp?fmt(p.tp.px,pd(p.tp.px)):'—'}</td><td class="r num ${cls(p.funding)}">${sgn(p.funding,2)}</td><td class="num muted">${p.since?dshort(p.since):'—'}</td></tr>`}).join(''):'<tr><td class="empty-note">No hay posiciones abiertas en este momento.</td></tr>';
   const cl=Cl.slice(0,closedShow);
   document.getElementById('closedPerps').innerHTML=Cl.length?`<tr><th>Mercado</th><th>Lado</th><th class="r">Tamaño</th><th class="r">Entrada</th><th class="r">Salida</th><th class="r">Movimiento</th><th class="r">PnL bruto</th><th class="r">Fees + funding</th><th class="r">PnL neto</th><th class="r">%</th><th>Apertura → cierre</th></tr>`+
   cl.map(p=>{const mv=(p.exit/p.entry-1)*100; return `<tr><td>${mkt(p)}</td><td><span class="side ${p.side}">${p.side==='long'?'Long':'Short'}${p.lev?` ${p.lev}x`:''}</span></td><td class="r num">${fmt(p.size,qd(p.size))}</td><td class="r num">${fmt(p.entry,pd(p.entry))}</td><td class="r num">${fmt(p.exit,pd(p.exit))}</td><td class="r num ${cls(mv)}">${sgn(mv,2,'%')}</td><td class="r num ${cls(p.gross)}">${sgn(p.gross)}</td><td class="r num muted">${sgn(p.funding-p.fees,1)}</td><td class="r num ${cls(p.net)}"><b>${sgn(p.net)}</b></td><td class="r"><span class="pctb ${cls(p.pct)}" title="sobre ${esc(p.pctBasis||'margen')}">${p.pct!=null?sgn(p.pct,1,'%'):'—'}</span></td><td class="num muted">${dshort(p.open)} → ${dshort(p.close)}</td></tr>`}).join(''):'<tr><td class="empty-note">Todavía no hay posiciones cerradas.</td></tr>';
@@ -617,12 +611,7 @@ function drawPerf(){
 }
 
 // ---------- liquidation alerts
-function renderAlerts(){
-  const A=D.risk?.alerts||[];
-  document.getElementById('alerts').innerHTML=A.map(a=>a.level==='stop'
-    ?`<div class="alertbar stop" role="status"><span class="ic">i</span><div><b>Stop loss cerca:</b> el ${a.side} de <b>${esc(a.name)}</b> (${a.lev}x, ${esc(a.venue)}) tiene stop en <b>${fmt(a.sl,pd(a.sl))}</b>, a <b>${fmt(a.slDist,1)}%</b> del precio actual (${fmt(a.mark,pd(a.mark))}). Se activa antes de la liquidación (${fmt(a.liq,pd(a.liq))}); si se ejecuta, el resultado estimado de la posición es <b>${sgn(a.slPnl)}</b>.</div></div>`
-    :`<div class="alertbar ${a.level}" role="alert"><span class="ic">!</span><div>${a.level==='alta'?'<b>Riesgo alto de liquidación:</b>':'<b>Atención:</b>'} el ${a.side} de <b>${esc(a.name)}</b> (${a.lev}x, ${esc(a.venue)}) está a <b>${fmt(a.dist,1)}%</b> de su precio de liquidación (${fmt(a.liq,pd(a.liq))}; precio actual ${fmt(a.mark,pd(a.mark))}) y no tiene stop loss.</div></div>`).join('');
-}
+function renderAlerts(){ document.getElementById('alerts').innerHTML=''; } // no alerts: the page shows data, not warnings
 
 // ---------- risk at a glance
 function renderRisk(){
@@ -650,7 +639,7 @@ function renderStory(){
   const list=l=>l.map(([k,v])=>`${esc(label(k))} <b class="${cls(v)}">${sgn(v)}</b>`).join(' y ');
   const today=B[days[days.length-1]];
   const P=D.perf, R=D.risk;
-  const open=D.openPerps.map(p=>{const dist=p.liq?Math.abs(p.liq-p.mark)/p.mark*100:null; return `${p.side} ${esc(p.name)} ${p.lev}x`+(p.sl?` con stop loss en ${fmt(p.sl.px,pd(p.sl.px))} (a ${fmt(p.sl.dist,1)}%; si se activa, la posición cierra en ${sgn(p.sl.pnlAt)})`:dist!=null?`, sin stop loss, a ${fmt(dist,0)}% de liquidación`:'')});
+  const open=D.openPerps.map(p=>`${p.side} ${esc(p.name)} ${p.lev}x`);
   const spotOpen=(D.positions||[]).filter(p=>p.status==='abierta'&&p.val>=50).length;
   document.getElementById('storyHint').textContent=`${dt(Date.parse(last[0]+'T12:00:00Z'),{day:'numeric',month:'short'})} – hoy`;
   document.getElementById('story').innerHTML=
