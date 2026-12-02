@@ -47,7 +47,7 @@ nav.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow-x:aut
 nav.tabs button{all:unset;cursor:pointer;padding:10px 14px;color:var(--fg-2);font-weight:500;border-bottom:2px solid transparent;white-space:nowrap}
 nav.tabs button[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--accent)}
 nav.tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:0}
 .kpi .lbl{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-3)}
 .kpi .val{font-size:22px;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -256,7 +256,7 @@ body.noscroll{overflow:hidden}
 }
 /* tablet portrait (iPad 768–1024 wide) */
 @media (min-width:641px) and (max-width:1000px){
-  .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
   .kpi .val{font-size:20px}
   .grid2e{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   .riskgrid{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -323,7 +323,6 @@ body.noscroll{overflow:hidden}
         <div class="bars" id="netBars"></div>
       </div>
     </div>
-    <div class="panel"><div class="ph"><h2>Riesgo</h2><span class="hint">qué tan expuesto está el fondo hoy</span></div><div class="riskgrid" id="risk"></div></div>
     <div class="panel"><div class="ph"><h2>PnL por activo</h2><span class="hint">realizado + no realizado, desde el día 0 · tocá una fila para ver el detalle</span></div><div id="pnlBars"></div></div>
     <div class="grid2e">
       <div class="panel"><div class="ph"><h2>Principales tenencias</h2><button class="linkbtn" type="button" data-go="tokens">Ver todas →</button></div><div class="mini" id="topHold"></div></div>
@@ -451,7 +450,7 @@ function render(){
   document.getElementById('freshDot').style.background=mins<120?'var(--up)':'var(--s4)';
   document.getElementById('netsChip').textContent=`${D.wallets.length} wallets · ${D.nets.length} redes`;
   (D.positions||[]).forEach(p=>{if(p.logo&&!LOGO[p.g]) LOGO[p.g]=p.logo});
-  renderAlerts(); renderKpis(); renderStory(); renderRisk(); renderAlloc(); renderPnl(); renderTop(); renderCal(); draw(); renderTokens(); renderPos(); renderPerps(); renderTx(); renderNets(); renderCapital();
+  renderAlerts(); renderKpis(); renderStory(); renderAlloc(); renderPnl(); renderTop(); renderCal(); draw(); renderTokens(); renderPos(); renderPerps(); renderTx(); renderNets(); renderCapital();
   const wb=document.getElementById('warnBox'); wb.hidden=!D.warnings?.length;
   document.getElementById('warnList').innerHTML=(D.warnings||[]).map(w=>`<li>${esc(w)}</li>`).join('');
 }
@@ -460,10 +459,9 @@ function renderKpis(){
   const d24=D.d24, d7=D.d7, ps=D.perpStats, perpPnl=ps.realized+ps.unreal;
   const k=[
     {cls:'hero',lbl:'NAV · valor del fondo',val:usd(NAV),sub:(()=>{const ds=Object.keys(D.dailyBreak||{}).sort(), t=ds.length?D.dailyBreak[ds[ds.length-1]].total:null; if(t==null) return ''; const base=NAV-t; return `<span class="${cls(t)}">${sgn(t)} (${base>0?sgn(t/base*100,2,'%'):'—'})</span> hoy`})()},
-    {lbl:'PnL total',val:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span>`,sub:(D.aportes>0?`${sgn(D.pnl/D.aportes*100,1,'%')} sobre lo invertido · `:'')+(D.pnlSplit?`tokens <span class="${cls(D.pnlSplit.tokens)}">${sgn(D.pnlSplit.tokens)}</span> · perps <span class="${cls(D.pnlSplit.perps)}">${sgn(D.pnlSplit.perps)}</span>`:'')},
-    {lbl:'Rendimiento',val:D.perf?`<span class="${cls(D.perf.twr)}">${sgn(D.perf.twr,2,'%')}</span>`:'—',sub:D.perf?(D.perf.umbral?`umbral Tesoro ${sgn(D.perf.umbral.rinde,2,'%')} · `:'')+`S&P ${sgn(D.perf.bench.SP500,1,'%')} · BTC ${sgn(D.perf.bench.BTC,1,'%')}`:''},
-    {lbl:'PnL perps',val:`<span class="${cls(perpPnl)}">${sgn(perpPnl)}</span>`,sub:`${sgn(ps.realized)} realizado · ${sgn(ps.unreal)} abierto`},
-    {lbl:'Capital aportado',val:usd(D.capitalBruto??D.aportes),sub:D.capital?`${D.capital.tramos.filter(t=>t.estado==='recibido').length} de ${D.capital.tramos.length} tramos · en el mercado ${usd(D.aportes)}`:'Entradas menos retiros'},
+    {lbl:'PnL total',val:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span>`,sub:D.aportes>0?`${sgn(D.pnl/D.aportes*100,1,'%')} sobre lo invertido`:''},
+    {lbl:'Rendimiento',val:D.perf?`<span class="${cls(D.perf.twr)}">${sgn(D.perf.twr,2,'%')}</span>`:'—',sub:'desde el inicio · ver "Vs mercado"'},
+    {lbl:'Capital aportado',val:usd(D.capitalBruto??D.aportes),sub:D.capital?`${D.capital.tramos.filter(t=>t.estado==='recibido').length} de ${D.capital.tramos.length} tramos`:''},
   ];
   document.getElementById('kpis').innerHTML=k.map(x=>`<div class="kpi ${x.cls||''}"><div class="lbl">${x.lbl}</div><div class="val num">${x.val}</div><div class="sub num">${x.sub}</div></div>`).join('');
 }
@@ -683,10 +681,13 @@ function renderStory(){
   const open=D.openPerps.map(p=>`${p.side} ${esc(p.name)} ${p.lev}x`);
   const spotOpen=(D.positions||[]).filter(p=>p.status==='abierta'&&p.val>=50).length;
   document.getElementById('storyHint').textContent=`${dt(Date.parse(last[0]+'T12:00:00Z'),{day:'numeric',month:'short'})} – hoy`;
+  const pct=NAV-tot>0?tot/(NAV-tot)*100:null;
+  const best=pos.filter(([k])=>!k.startsWith('perp:')&&k!=='__otros').map(([k])=>esc(label(k)));
+  const nOpen=D.openPerps.length;
   document.getElementById('story').innerHTML=
-   `<p>En los últimos 7 días el fondo ${tot>=0?'ganó':'perdió'} <b class="${cls(tot)}">${usd(Math.abs(tot))}</b>${NAV-tot>0?` (<b class="${cls(tot)}">${sgn(tot/(NAV-tot)*100,Math.abs(tot/(NAV-tot)*100)<1?2:1,'%')}</b>)`:''}. ${pos.length?`Lo que más sumó: ${list(pos)}. `:''}${neg.length?`Lo que más restó: ${list(neg)}.`:''}</p>`+
-   `<p>Hoy va <b class="${cls(today.total)}">${sgn(today.total)}</b>. Desde el inicio, el fondo rinde <b class="${cls(P?.twr)}">${P?sgn(P.twr,2,'%'):'—'}</b>${P?.umbral?` contra <b>${sgn(P.umbral.rinde,2,'%')}</b> del bono del Tesoro de EE.UU. (umbral, ${fmt(P.umbral.tasa,2)}% anual): ${P.umbral.exceso>=0?'arriba':'abajo'} por <b class="${cls(P.umbral.exceso)}">${fmt(Math.abs(P.umbral.exceso),2)} puntos</b>`:''}. En el mismo período, S&P 500 ${P?sgn(P.bench.SP500,1,'%'):'—'}, Nasdaq 100 ${P?sgn(P.bench.NDX,1,'%'):'—'}, BTC ${P?sgn(P.bench.BTC,1,'%'):'—'}, ETH ${P?sgn(P.bench.ETH,1,'%'):'—'} y HYPE ${P?sgn(P.bench.HYPE,1,'%'):'—'}.</p>`+
-   `<p>${open.length?`Perps abiertos: ${open.join('; ')}. `:'No hay perps abiertos. '}${spotOpen?`${spotOpen} posiciones spot abiertas. `:''}${R?`El ${fmt(R.cashPct,0)}% del fondo está en stablecoins.`:''}</p>`;
+   `<p>Últimos 7 días: <b class="${cls(tot)}">${pct!=null?sgn(pct,1,'%'):sgn(tot)}</b> · Desde el inicio: <b class="${cls(P?.twr)}">${P?sgn(P.twr,1,'%'):'—'}</b>.</p>`+
+   (best.length?`<p>Lo mejor de la semana: ${best.join(' y ')}.</p>`:'')+
+   `<p>Hoy el fondo está ${R?`${fmt(R.cashPct,0)}% en stablecoins`:'invertido'}${nOpen?`, con ${nOpen===1?'1 posición abierta':nOpen+' posiciones abiertas'} en perps (${D.openPerps.map(p=>esc(p.name)).join(', ')})`:''}.</p>`;
 }
 
 // ---------- capital: tranches, entry costs and the route of the money
