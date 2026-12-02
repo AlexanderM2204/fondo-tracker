@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import readline from 'node:readline';
 import { encryptJSON, decryptJSON } from './crypto.mjs';
 
-const files = [process.argv[2] || 'state.enc.json', process.argv[3] || 'docs/data.json'];
+const pos = process.argv.slice(2).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--secret');
+const files = [pos[0] || 'state.enc.json', pos[1] || 'docs/data.json'];
 const OLD = process.env.OLD_PASSWORD;
 if (!OLD) { console.error('Falta OLD_PASSWORD'); process.exit(1); }
 
@@ -27,4 +28,13 @@ for (const f of files) {
   const plain = await decryptJSON(JSON.parse(fs.readFileSync(f, 'utf8')), OLD);
   fs.writeFileSync(f, JSON.stringify(await encryptJSON(plain, NEW)));
   console.log('Recifrado:', f);
+}
+// --secret owner/repo: also saves the same password as the TRACKER_PASSWORD secret (via gh, from stdin).
+const si = process.argv.indexOf('--secret');
+if (si > 0) {
+  const { spawnSync } = await import('node:child_process');
+  const gh = process.env.GH_BIN || 'gh';
+  const r = spawnSync(gh, ['secret', 'set', 'TRACKER_PASSWORD', '--repo', process.argv[si + 1]], { input: NEW, stdio: ['pipe', 'inherit', 'inherit'] });
+  if (r.status !== 0) { console.error('No se pudo guardar el secret TRACKER_PASSWORD'); process.exit(1); }
+  console.log('Secret TRACKER_PASSWORD guardado en', process.argv[si + 1]);
 }
