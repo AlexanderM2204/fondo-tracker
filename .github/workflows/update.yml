@@ -49,5 +49,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
+      # GitHub's Pages API sometimes fails for a moment ("Fetching artifact metadata failed"): retry once after 30 s.
+      # If it still fails the run is not marked as failed (no email): the next run, 10 minutes later, publishes again.
       - id: deploy
         uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Esperar y reintentar la publicación
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 30
+      - id: deploy_retry
+        if: steps.deploy.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
