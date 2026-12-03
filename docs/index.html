@@ -178,8 +178,17 @@ td a.ext{color:var(--fg-3);text-decoration:none;font-size:12px}
 @media (hover:hover){td a.ext:hover{color:var(--fg)}}
 .badge-auto{font-size:11px;color:var(--fg-3);margin-top:6px}
 .flowtag{font-size:10.5px;color:var(--fg-3);margin-left:6px}
+.bridge{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;align-items:stretch}
+.bridge .bs{background:var(--panel-2);border-radius:10px;padding:10px 12px;min-width:0;position:relative}
+.bridge .bs.tot{outline:1px solid var(--line)}
+.bridge .bs .lbl{font-size:11px;color:var(--fg-3);line-height:1.3}
+.bridge .bs .v{font-family:"IBM Plex Mono",monospace;font-size:17px;margin-top:4px;white-space:nowrap}
+.bridge .bs .s{font-size:11px;color:var(--fg-3);margin-top:2px}
+@media (max-width:1000px){.bridge{grid-template-columns:repeat(2,minmax(0,1fr))}.bridge .bs.nav{grid-column:1/-1}}
 .story{font-size:14.5px;line-height:1.65;color:var(--fg-2)}
 .story p{margin:0 0 6px}
+.note-in{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--panel-2);font-size:13px;line-height:1.5;color:var(--fg-2)}
+.note-in b{color:var(--fg)}
 .story b{color:var(--fg);font-weight:600}
 .story .up b,.story b.up{color:var(--up)} .story .down b,.story b.down{color:var(--down)}
 .legend2{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px;font-size:12.5px;color:var(--fg-2)}
@@ -308,6 +317,7 @@ body.noscroll{overflow:hidden}
   <section data-view="resumen" class="wrap" style="padding:0;gap:16px">
     <div id="alerts" style="display:flex;flex-direction:column;gap:8px"></div>
     <div class="kpis" id="kpis"></div>
+    <div class="panel" id="bridgeP" hidden><div class="ph"><h2>Del capital aportado al valor de hoy</h2><span class="hint">el resultado se mide desde lo que llegó al mercado</span></div><div class="bridge" id="bridge"></div><div class="hint" id="bridgeNote" style="margin-top:10px"></div></div>
     <div class="panel"><div class="ph"><h2>Resumen de la semana</h2><span class="hint" id="storyHint"></span></div><div class="story" id="story"></div></div>
     <div class="grid2">
       <div class="panel">
@@ -461,7 +471,7 @@ function render(){
   document.getElementById('freshDot').style.background=mins<120?'var(--up)':'var(--s4)';
   document.getElementById('netsChip').textContent=`${D.wallets.length} wallets · ${D.nets.length} redes`;
   (D.positions||[]).forEach(p=>{if(p.logo&&!LOGO[p.g]) LOGO[p.g]=p.logo});
-  renderAlerts(); renderKpis(); renderStory(); renderAlloc(); renderPnl(); renderTop(); renderCal(); draw(); renderTokens(); renderPos(); renderPerps(); renderTx(); renderNets(); renderCapital();
+  renderAlerts(); renderKpis(); renderBridge(); renderStory(); renderAlloc(); renderPnl(); renderTop(); renderCal(); draw(); renderTokens(); renderPos(); renderPerps(); renderTx(); renderNets(); renderCapital();
   const wb=document.getElementById('warnBox'); wb.hidden=!D.warnings?.length;
   document.getElementById('warnList').innerHTML=(D.warnings||[]).map(w=>`<li>${esc(w)}</li>`).join('');
 }
@@ -470,13 +480,26 @@ function renderKpis(){
   const d24=D.d24, d7=D.d7, ps=D.perpStats, perpPnl=ps.realized+ps.unreal;
   const k=[
     {cls:'hero',lbl:'NAV · valor del fondo',val:usd(NAV),sub:(()=>{const ds=Object.keys(D.dailyBreak||{}).sort(), t=ds.length?D.dailyBreak[ds[ds.length-1]].total:null; if(t==null) return ''; const base=NAV-t; return `<span class="${cls(t)}">${sgn(t)} (${base>0?sgn(t/base*100,2,'%'):'—'})</span> hoy`})()},
-    {lbl:'PnL total',val:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span>`,sub:(D.aportes>0?`${sgn(D.pnl/D.aportes*100,1,'%')} sobre lo invertido`:'')+(D.pnlSplit?` · tokens <span class="${cls(D.pnlSplit.tokens)}">${sgn(D.pnlSplit.tokens)}</span> · perps <span class="${cls(D.pnlSplit.perps)}">${sgn(D.pnlSplit.perps)}</span>`:'')},
+    {lbl:'PnL total',val:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span>`,sub:(D.aportes>0?`${sgn(D.pnl/D.aportes*100,1,'%')} sobre lo que llegó al mercado`:'')+(D.pnlSplit?` · tokens <span class="${cls(D.pnlSplit.tokens)}">${sgn(D.pnlSplit.tokens)}</span> · perps <span class="${cls(D.pnlSplit.perps)}">${sgn(D.pnlSplit.perps)}</span>`:'')},
     {lbl:'Rendimiento',val:D.perf?`<span class="${cls(D.perf.twr)}">${sgn(D.perf.twr,2,'%')}</span>`:'—',sub:D.perf?(D.perf.umbral?`Tesoro ${sgn(D.perf.umbral.rinde,2,'%')} · `:'')+`S&P ${sgn(D.perf.bench.SP500,1,'%')} · desde el inicio`:''},
-    {lbl:'Capital aportado',val:usd(D.capitalBruto??D.aportes),sub:D.capital?`${D.capital.tramos.filter(t=>t.estado==='recibido').length} de ${D.capital.tramos.length} tramos · en el mercado ${usd(D.aportes)}`:''},
+    {lbl:'Capital aportado',val:usd(D.capitalBruto??D.aportes),sub:D.capital?`${D.capital.tramos.filter(t=>t.estado==='recibido').length} de ${D.capital.tramos.length} tramos${D.costosEntrada>=1?` · costos de entrada <span class="muted">${sgn(-D.costosEntrada)}</span>`:''}`:''},
   ];
   document.getElementById('kpis').innerHTML=k.map(x=>`<div class="kpi ${x.cls||''}"><div class="lbl">${x.lbl}</div><div class="val num">${x.val}</div><div class="sub num">${x.sub}</div></div>`).join('');
 }
 
+function renderBridge(){
+  const P=document.getElementById('bridgeP'), ce=D.costosEntrada||0, bruto=D.capitalBruto??D.aportes;
+  P.hidden=!(D.capital&&ce>=1); if(P.hidden) return;
+  const st=[
+    ['Capital aportado',usd(bruto),'lo que pusieron los inversores',''],
+    ['Costos de entrada',`<span class="muted">${sgn(-ce)}</span>`,'pasar los dólares a cripto',''],
+    ['Llegó al mercado',usd(D.aportes),'desde acá se mide el resultado','tot'],
+    ['Resultado del fondo',`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span>`,D.aportes>0?`${sgn(D.pnl/D.aportes*100,1,'%')} · tokens y perps`:'tokens y perps',''],
+    ['NAV hoy',usd(NAV),'valor del fondo','tot nav'],
+  ];
+  document.getElementById('bridge').innerHTML=st.map(([l,v,s2,c])=>`<div class="bs ${c}"><div class="lbl">${l}</div><div class="v">${v}</div><div class="s">${s2}</div></div>`).join('');
+  document.getElementById('bridgeNote').textContent='Los costos de entrada son la comisión de la financiera y lo usado en BloFin al ingresar cada tramo. No dependen de cómo se maneja el fondo, por eso no se cuentan en el resultado. El detalle por tramo está en la pestaña Capital.';
+}
 function renderAlloc(){
   const B=D.byBlock, C=2*Math.PI*56; let off=0, s='';
   BLOCKS.forEach(b=>{const f=(B[b.id]||0)/NAV; if(f<=0) return; s+=`<circle cx="75" cy="75" r="56" fill="none" stroke="${b.c}" stroke-width="18" stroke-dasharray="${Math.max(0,f*C-2)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 75 75)"><title>${b.name}: ${fmt(f*100,1)}%</title></circle>`; off+=f*C;});
@@ -697,6 +720,7 @@ function renderStory(){
   const nOpen=D.openPerps.length;
   document.getElementById('story').innerHTML=
    `<p>En los últimos 7 días el fondo ${tot>=0?'ganó':'perdió'} <b class="${cls(tot)}">${usd(Math.abs(tot))}</b>${pct!=null?` (<b class="${cls(tot)}">${sgn(pct,1,'%')}</b>)`:''}.${best.length?` Lo que más sumó: ${list(best)}.`:''}</p>`+
+   (()=>{const tr=(D.capital?.tramos||[]).filter(t=>t.estado==='recibido'&&t.fecha&&dayOf(t.fecha)>=last[0]); return tr.length?`<p>Esta semana entró ${tr.map(t=>`el ${esc(t.nombre)} (${usd(t.bruto)}; llegaron al mercado ${usd(t.invertido??t.neto)})`).join(' y ')}. Es capital nuevo: no suma al resultado, y su costo de entrada tampoco resta.</p>`:''})()+
    `<p>Desde el inicio rinde <b class="${cls(P?.twr)}">${P?sgn(P.twr,1,'%'):'—'}</b>${P?`, contra ${P.umbral?`${sgn(P.umbral.rinde,2,'%')} del bono del Tesoro y `:''}${sgn(P.bench.SP500,1,'%')} del S&P 500 en el mismo período`:''}.</p>`+
    `<p>Hoy: ${R?`${fmt(R.cashPct,0)}% en stablecoins`:'—'}${nOpen?` y ${nOpen===1?'1 posición abierta':nOpen+' posiciones abiertas'} en perps (${D.openPerps.map(p=>esc(p.name)).join(', ')})`:''}.</p>`;
 }
@@ -730,7 +754,6 @@ function renderPnl(){
   const el=document.getElementById('pnlBars'); if(!D.positions){el.innerHTML='';return}
   const rows=D.positions.filter(p=>Math.abs(p.total)>=1).map(p=>({key:p.g,name:p.name,sym:p.g,total:p.total,pct:p.pct,status:p.status}));
   rows.push({key:'__perps',name:'Perps',sym:'PERPS',total:D.pnlSplit.perps,pct:null,sub:`Hyperliquid y trade[XYZ] · ${D.perpStats.closedCount} cerradas`});
-  if(Math.abs(D.pnlSplit.ingreso||0)>=1) rows.push({key:'__ingreso',name:'Comisiones de ingreso',sym:'—',total:D.pnlSplit.ingreso,pct:null,sub:'financiera y BloFin, al entrar cada tramo'});
   if(Math.abs(D.pnlSplit.otros)>=1) rows.push({key:'__otros',name:'Puentes y comisiones',sym:'—',total:D.pnlSplit.otros,pct:null,sub:'costo de mover fondos entre redes'});
   rows.sort((a,b)=>b.total-a.total);
   const max=Math.max(1,...rows.map(r=>Math.abs(r.total)));
@@ -778,8 +801,9 @@ function openDayView(d,b,real){
   <div><div class="subh" style="margin-top:0">De dónde salió</div>
   <div class="brk"><span class="asset">${tokLogo('PERPS',{logo:'https://app.hyperliquid.xyz/coins/HYPE.svg'})}<span><div>Perps</div><div class="sub">${real?`cierres ${sgn(b.perps.realized,2)} · funding ${sgn(b.perps.funding,2)}`:`realizado ${sgn(b.perps.realized,2)} · funding ${sgn(b.perps.funding,2)} · no realizado ${sgn(b.perps.unrealized,2)}`}</div></span></span><span class="num ${cls(b.perps.total)}">${sgn(b.perps.total,2)}</span></div>
   ${toks.map(([g,v])=>{const p=(D.positions||[]).find(x=>x.g===g); return `<div class="brk" data-tok="${esc(g)}" style="cursor:pointer"><span class="asset">${tokLogo(g)}<span><div>${esc(g)}</div><div class="sub">${esc(p?.name||'')}</div></span></span><span class="num ${cls(v)}">${sgn(v,2)}</span></div>`}).join('')}
-  ${Math.abs(b.ingreso||0)>=0.5?`<div class="brk"><span class="asset">${tokLogo('$')}<span><div>Comisiones de ingreso</div><div class="sub">comisión de la financiera y lo que quedó en BloFin</div></span></span><span class="num ${cls(b.ingreso)}">${sgn(b.ingreso,2)}</span></div>`:''}
+  ${Math.abs(b.ajuste||0)>=0.5?`<div class="brk"><span class="asset">${tokLogo('·')}<span><div>Ajuste de valuación</div><div class="sub">diferencia de precios entre fuentes</div></span></span><span class="num ${cls(b.ajuste)}">${sgn(b.ajuste,2)}</span></div>`:''}
   ${Math.abs(b.otros)>=0.5?`<div class="brk"><span class="asset">${tokLogo('·')}<span><div>Puentes y comisiones</div><div class="sub">costo de mover fondos entre redes</div></span></span><span class="num ${cls(b.otros)}">${sgn(b.otros,2)}</span></div>`:''}
+  ${(D.capital?.tramos||[]).filter(t=>t.estado==='recibido'&&t.fecha&&dayOf(t.fecha)===d).map(t=>`<div class="note-in"><b>Entró el ${esc(t.nombre)}</b>: ${usd(t.bruto)} aportados, ${usd(t.invertido??t.neto)} llegaron al mercado. Es capital nuevo, no resultado; el costo de entrada (${usd(t.costosEntrada??t.comision,2)}) no cuenta en el PnL.</div>`).join('')}
   <div class="hint" style="margin-top:8px">${real?'Tokens: resultado de las ventas de ese día contra su costo promedio. Perps: posiciones cerradas y funding. No incluye cambios de precio de lo que quedó abierto.':'Tokens: cambio de valor de lo que se tenía más el resultado de lo que se compró o vendió ese día. Perps: cierres, funding y el cambio de las posiciones abiertas.'}</div></div>
   <div><div class="subh" style="margin-top:4px">Movimientos del día</div>${mv.length?mv.slice(0,40).map(x=>`<div class="brk"><span class="muted num">${dt(x.t,{hour:'2-digit',minute:'2-digit'})}</span><span style="flex:1;min-width:0">${esc(x.label)} <span class="muted">${esc(x.kind==='perp'?`${x.coin} @ ${fmt(x.px,pd(x.px))}`:[...x.outs.map(([s,n])=>'−'+fmt(n,qd(n))+' '+s),...x.ins.map(([s,n])=>'+'+fmt(n,qd(n))+' '+s)].join(' · '))}</span></span><span class="num ${cls(x.pnl)}">${x.pnl?sgn(x.pnl,2):''}${x.url?` <a class="ext" style="color:var(--fg-3);text-decoration:none" href="${safeUrl(x.url)}" target="_blank" rel="noopener">↗</a>`:''}</span></div>`).join(''):'<div class="muted" style="font-size:13px">Sin movimientos: el resultado es solo por cambio de precios.</div>'}</div>`;
   drawer.hidden=false; scrim.hidden=false; document.body.classList.add('noscroll'); document.getElementById('dClose').focus();

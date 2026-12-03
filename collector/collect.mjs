@@ -427,6 +427,7 @@ await timed('Precios de perps (desglose diario)', async () => {
   for (const c of new Set(perpFills.map((f) => f.coin))) { const t = reg('perp|' + c, { net: 'Hyperliquid', sym: c, group: 'PERP:' + c, hlPerpCoin: c }); await ensureHistory(t.key, DAY0 - 3600e3); }
 });
 const dailyBreak = dailyBreakdown({ events, holdings: H, day0: DAY0, now, perpFills, funding, perpMarks: (coin, T) => pxAt('perp|' + coin, T), openPerps, pnlTotal: NAV - APORTES, entryCosts });
+{ const ds = Object.keys(dailyBreak).sort(), lb = dailyBreak[ds[ds.length - 1]]; if (lb && Math.abs(lb.ajuste) > 25) log(`Desglose diario: ${round(lb.ajuste, 2)} USD sin atribuir hoy (revisar si falta un movimiento)`); }
 for (const [d, b] of Object.entries(dailyBreak)) daily[d] = b.total; // the calendar shows the attributed daily PnL
 const perpsTotal = realized + unreal;
 

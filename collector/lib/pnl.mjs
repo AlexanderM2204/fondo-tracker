@@ -176,10 +176,12 @@ export function dailyBreakdown({ events, holdings, day0, now, perpFills, funding
     const ingreso = entryCosts[d] || 0; // on-ramp fee of a tranche and what stayed in BloFin
     const total = perps.total + tok + otros + ingreso;
     acc += total;
-    // the last day absorbs the small remainder (gas paid in stablecoins, rounding) so the days add up to the total PnL
-    if (i === days.length - 1 && pnlTotal != null) { otros += pnlTotal - acc; }
+    // the last day absorbs the remainder so the days add up to the total PnL. A small one (gas paid in stablecoins,
+    // rounding) goes to "otros"; a larger one is kept apart as "ajuste" so it never passes for a bridge or fee cost.
+    let ajuste = 0;
+    if (i === days.length - 1 && pnlTotal != null) { const rem = pnlTotal - acc; if (Math.abs(rem) <= 25) otros += rem; else ajuste = rem; }
     const byMarket = Object.fromEntries(Object.entries(coinBy[d] || {}).filter(([, v]) => Math.abs(v) >= 0.5).map(([c, v]) => [c, r2(v)]));
-    out[d] = { total: r2(perps.total + tok + otros + ingreso), ingreso: r2(ingreso), perps: { realized: r2(perps.realized), funding: r2(perps.funding), unrealized: r2(perps.unrealized), total: r2(perps.total), byMarket }, tokens, otros: r2(otros), puentes: r2(bridgeBy[d] || 0) };
+    out[d] = { total: r2(perps.total + tok + otros + ingreso + ajuste), ingreso: r2(ingreso), ajuste: r2(ajuste), perps: { realized: r2(perps.realized), funding: r2(perps.funding), unrealized: r2(perps.unrealized), total: r2(perps.total), byMarket }, tokens, otros: r2(otros), puentes: r2(bridgeBy[d] || 0) };
   });
   return out;
 }
