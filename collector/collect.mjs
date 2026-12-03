@@ -742,6 +742,8 @@ const data = {
   const rows = closed.reduce((a, p) => a + p.net, 0);
   if (!near(rows, realized, 2)) findings.push({ id: 'perps-filas', level: 'aviso', msg: 'Las filas de perps cerradas no suman el PnL realizado.' });
   if (Math.abs(data.pnlSplit.otros) > Math.max(200, 0.01 * APORTES)) findings.push({ id: 'resultado-sin-clasificar', level: 'aviso', msg: 'Una parte grande del resultado no se explica por tokens ni perps.' });
+  // each closed perp row must explain itself: (exit − entry) × size = gross result
+  if (closed.some((p) => p.size > 0 && Math.abs((p.side === 'short' ? p.entry - p.exit : p.exit - p.entry) * p.size - p.gross) > Math.max(1, 0.01 * Math.abs(p.gross)))) findings.push({ id: 'perps-fila-inconsistente', level: 'aviso', msg: 'Una posición cerrada muestra entrada, salida y tamaño que no dan su resultado.' });
   // the days must add up to the total result, and the chart must pass through every day end shown in the calendar
   const sumDays = Object.values(dailyBreak).reduce((a, b) => a + b.total, 0);
   if (!near(sumDays, NAV - APORTES, 1)) findings.push({ id: 'dias-no-suman', level: 'grave', msg: 'La suma de los días no da el resultado total.' });
