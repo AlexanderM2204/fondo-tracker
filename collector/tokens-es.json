@@ -100,5 +100,21 @@
     "web": "https://www.iceberg.cash",
     "x": "https://x.com/Icebergdotcash",
     "logo": "logos/tokens/ICE.png?v=3"
+  },
+  "UMBRA": {
+    "name": "Umbra",
+    "cat": "Cripto",
+    "desc": "Token de Umbra, un protocolo de privacidad en Solana: permite tener saldos y hacer pagos privados, sin que se vean montos ni destinatarios en la blockchain. Se lanzó en 2025 a través de MetaDAO.",
+    "web": "https://www.umbraprivacy.com",
+    "x": "https://x.com/UmbraPrivacy",
+    "logo": "logos/tokens/UMBRA.png?v=3"
+  },
+  "RINGS": {
+    "name": "Rings",
+    "cat": "Cripto",
+    "desc": "Token de Rings, una plataforma de trading privado en Solana: reúne una mesa OTC privada, un launchpad de tokens, un DEX privado y una terminal de trading.",
+    "web": "https://rings.run",
+    "x": "https://x.com/ringssol",
+    "logo": "logos/tokens/RINGS.png?v=3"
   }
 }

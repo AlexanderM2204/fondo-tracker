@@ -173,6 +173,8 @@ const usdOf = (legs, t) => legs.reduce((a, [k, q]) => a + q * (pxAt(k, t) || 0),
   const NATIVE = new Set(['ETH', 'HYPE', 'SOL', 'TRX', 'BNB', 'BTC']);
   const ours = (k) => { const t = TOK[k]; return !t || t.native || isStableGroup(t.group) || NATIVE.has(t.group) || bought.has(t.group); };
   const spam = new Set(Object.keys(TOK).filter((k) => !ours(k)));
+  // held tokens with real value that get dropped are logged by symbol, so a missed purchase is easy to spot
+  for (const h of H) if (spam.has(h.key) && h.val >= 50) log(`Descartado con saldo (sin compra registrada): ${TOK[h.key]?.sym} en ${h.net}`);
   for (let i = holdings.length - 1; i >= 0; i--) if (spam.has(holdings[i].key)) holdings.splice(i, 1);
   for (let i = H.length - 1; i >= 0; i--) if (spam.has(H[i].key)) H.splice(i, 1); // valued balances were built above
   NAV = H.reduce((a, h) => a + h.val, 0) + perpTotal;

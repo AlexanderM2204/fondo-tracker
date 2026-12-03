@@ -22,6 +22,16 @@ function regMint(m, meta) {
   return reg(solKey(m), { native: m === SOL_MINT || undefined, net: 'Solana', mint: m, sym: meta?.sym || m.slice(0, 4) + '…', name: meta?.name || 'Token', group: groupOf(meta?.sym || m), logo: meta?.logo, jupTags: meta?.tags, verified: meta?.verified, web: meta?.web, xUrl: meta?.x, gtNet: 'solana' });
 }
 
+// Solana adds transaction versions over time (v1 arrived in late 2026). Ask for the newest we know and,
+// if the RPC reports an even newer one, retry with that version instead of dropping the transaction.
+let MAX_TX_VERSION = 1;
+async function getTx(sig) {
+  for (let i = 0; i < 3; i++) {
+    try { return await rpc(RPC, 'getTransaction', [sig, { encoding: 'jsonParsed', maxSupportedTransactionVersion: MAX_TX_VERSION, commitment: 'confirmed' }]); }
+    catch (e) { const v = /Transaction version \((\d+)\)/.exec(e.message); if (v && +v[1] > MAX_TX_VERSION) { MAX_TX_VERSION = +v[1]; continue; } throw e; }
+  }
+}
+
 export async function solanaWallet(w, S, metaCache) {
   const out = { holdings: [], events: [] };
   const bal = {}, tokenAccounts = [];
@@ -53,6 +63,11 @@ export async function solanaWallet(w, S, metaCache) {
   for (const a of tokenAccounts) S.accounts[a] ||= {};
   const pendingSet = new Set(S.pending);
   const add = (sig) => { if (!S.sigs[sig] && !pendingSet.has(sig)) { pendingSet.add(sig); S.pending.push(sig); } };
+  // transactions given up as unreadable (e.g. a new transaction version the collector did not ask for yet) are retried once per fix
+  if ((S.retryRound || 0) < 1) {
+    for (const [sig, g] of Object.entries(S.sigs)) if (g.unreadable) { delete S.sigs[sig]; if (S.tries) delete S.tries[sig]; if (!pendingSet.has(sig)) { pendingSet.add(sig); S.pending.unshift(sig); } }
+    S.retryRound = 1;
+  }
   for (const [acct, st] of Object.entries(S.accounts)) {
     try {
       // newer than what we already know
@@ -80,7 +95,7 @@ export async function solanaWallet(w, S, metaCache) {
   while (S.pending.length && parsed < TX_PER_RUN && historyTimeLeft()) {
     const sig = S.pending[0];
     try {
-      const tx = await rpc(RPC, 'getTransaction', [sig, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }]);
+      const tx = await getTx(sig);
       parsed++;
       S.pending.shift();
       if (!tx || tx.meta?.err) { S.sigs[sig] = { t: (tx?.blockTime || 0) * 1000, ins: [], outs: [], fee: 0 }; continue; }
@@ -115,7 +130,7 @@ export async function solanaWallet(w, S, metaCache) {
       // move the failing one to the back; after 3 failed attempts give up on it (pruned or unreadable on the public RPC)
       S.tries ||= {}; S.tries[sig] = (S.tries[sig] || 0) + 1;
       const failed = S.pending.shift();
-      if (S.tries[sig] < 3) S.pending.push(failed); else S.sigs[sig] = { t: 0, ins: [], outs: [], fee: 0, unreadable: true };
+      if (S.tries[sig] < 3) S.pending.push(failed); else { S.sigs[sig] = { t: 0, ins: [], outs: [], fee: 0, unreadable: true }; warn(`Solana: no se pudo leer una transacción (${e.message.slice(0, 80)})`); }
       parsed++;
     }
   }
