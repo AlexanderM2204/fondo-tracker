@@ -398,7 +398,7 @@ const fmt=(n,d=0)=>Number(n).toLocaleString('es-AR',{minimumFractionDigits:d,max
 const usd=(n,d=0)=>(n<0?'−':'')+'US$ '+fmt(Math.abs(n),d);
 const sgn=(n,d=0,suf='')=>(n>=0?'+':'−')+fmt(Math.abs(n),d)+suf;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const safeUrl=u=>/^https:\/\//.test(String(u||''))||/^logos\/[\w.-]+\/[\w.-]+$/.test(String(u||''))?esc(u):null;
+const safeUrl=u=>/^https:\/\//.test(String(u||''))||/^logos\/[\w.-]+\/[\w.-]+(\?v=\w+)?$/.test(String(u||''))?esc(u):null;
 const qd=q=>q>=1000?0:q>=1?2:q>=0.01?4:6, pd=p=>p>=1000?2:p>=1?2:p>=0.01?4:6;
 const dt=(t,o)=>new Date(t).toLocaleString('es-AR',{timeZone:TZ,...o});
 const dshort=t=>dt(t,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -406,7 +406,8 @@ const cls=n=>n>0?'up':n<0?'down':'muted';
 const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}},del(k){try{localStorage.removeItem(k)}catch{}}};
 
 const CHAINS={Tron:{c:'#FF4D5E',i:'T',l:'tron'},Solana:{c:'#9B7BFF',i:'S',l:'solana'},Hyperliquid:{c:'#97FCE4',i:'H',l:'hyperliquid'},'Robinhood Chain':{c:'#CCFF00',i:'R',l:'robinhood'},Base:{c:'#5B8CFF',i:'B',l:'base'},Ethereum:{c:'#A9B4D6',i:'E',l:'ethereum'},Arbitrum:{c:'#5FB3F5',i:'A',l:'arbitrum'},BSC:{c:'#F3BA2F',i:'B',l:'bsc'},Elysium:{c:'#F2C8FF',i:'E',l:'elysium'},HyperEVM:{c:'#5FE3C8',i:'H',l:'hyperevm'}};
-const chainBadge=(n,big)=>{const ch=CHAINS[n]; return `<span class="chainb" style="background:${ch?.c||'#888'}${big?';width:22px;height:22px;font-size:10px;border:none':''}" title="${esc(n)}"><span aria-hidden="true">${ch?.i||'?'}</span>${ch?.l?`<img src="logos/chains/${ch.l}.png" alt="" onerror="this.remove()">`:''}</span>`};
+const LV='3'; // subir este número al cambiar un archivo de docs/logos, así los navegadores no muestran el viejo
+const chainBadge=(n,big)=>{const ch=CHAINS[n]; return `<span class="chainb" style="background:${ch?.c||'#888'}${big?';width:22px;height:22px;font-size:10px;border:none':''}" title="${esc(n)}"><span aria-hidden="true">${ch?.i||'?'}</span>${ch?.l?`<img src="logos/chains/${ch.l}.png?v=${LV}" alt="" onerror="this.remove()">`:''}</span>`};
 const BLOCKS=[{id:'stocks',name:'Acciones tokenizadas',c:'var(--s1)'},{id:'crypto',name:'Cripto on-chain',c:'var(--s2)'},{id:'perps',name:'Perps (cuenta)',c:'var(--s3)'},{id:'cash',name:'Reserva (stables)',c:'var(--s4)'}];
 const WNAME={hl:'Wallet Hyperliquid',evm:'Wallet EVM',sol:'Wallet Solana',tron:'Wallet Tron · entrada de capital'};
 
@@ -441,7 +442,7 @@ const HLSKIP=new Set(['PERPS','·']);
 function logoCands(sym,logo){
   const S=String(sym), base=S.replace(/^[kx](?=[A-Z])/,'').toUpperCase(), out=[];
   [logo,LOGO[S]].forEach(u=>{const v=safeUrl(u); if(v&&!out.includes(v)) out.push(v)});
-  if(/^[A-Z0-9]{2,12}$/.test(base)&&!HLSKIP.has(S)){ out.push(`logos/tokens/${base}.png`); out.push(`https://app.hyperliquid.xyz/coins/${base}.svg`); }
+  if(/^[A-Z0-9]{2,12}$/.test(base)&&!HLSKIP.has(S)){ out.push(`logos/tokens/${base}.png?v=${LV}`); out.push(`https://app.hyperliquid.xyz/coins/${base}.svg`); }
   return [...new Set(out)];
 }
 function nextLogo(img){ const rest=(img.dataset.alt||'').split('|').filter(Boolean); if(!rest.length){img.remove();return;} img.dataset.alt=rest.slice(1).join('|'); img.src=rest[0]; }

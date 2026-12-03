@@ -28,7 +28,7 @@
     "web": "https://kinetiq.xyz",
     "x": "https://x.com/kinetiq_xyz",
     "chart": "https://app.hyperliquid.xyz/trade/KNTQ/USDC",
-    "logo": "logos/tokens/KNTQ.png"
+    "logo": "logos/tokens/KNTQ.png?v=3"
   },
   "MONTRA": {
     "name": "Montra",
@@ -36,7 +36,7 @@
     "desc": "Token de Montra, la plataforma de lanzamiento de tokens más usada de Elysium, la red de Kinetiq. En Montra cualquiera crea y negocia tokens nuevos pagando con HYPE; parte de las comisiones se usa para recomprar MONTRA.",
     "web": "https://montramarkets.xyz",
     "x": "https://x.com/MontraXYZ",
-    "logo": "logos/tokens/MONTRA.png"
+    "logo": "logos/tokens/MONTRA.png?v=3"
   },
   "SOL": {
     "name": "Solana",
@@ -91,7 +91,7 @@
     "desc": "Token del protocolo LiquidV, que convierte a cualquier trader de Hyperliquid en un token: cada token está respaldado por un vault que replica las posiciones de esa wallet y se emite y rescata a su valor neto. Permite ir long o short sobre traders, o armar canastas. Cobra una comisión sobre cada operación.",
     "web": "https://liquidv.xyz",
     "x": "https://x.com/liquidvxyz",
-    "logo": "logos/tokens/LIQUIDV.png"
+    "logo": "logos/tokens/LIQUIDV.png?v=3"
   },
   "ICE": {
     "name": "Iceberg",
@@ -99,6 +99,6 @@
     "desc": "Token de Iceberg, una plataforma de fondeo de traders (prop firm) cripto: da cuentas fondeadas a traders que aprueban sus reglas y reparte ganancias desde un pool de pagos. Se negocia en Elysium, la red de Kinetiq.",
     "web": "https://www.iceberg.cash",
     "x": "https://x.com/Icebergdotcash",
-    "logo": "logos/tokens/ICE.png"
+    "logo": "logos/tokens/ICE.png?v=3"
   }
 }
