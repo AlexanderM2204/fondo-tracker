@@ -27,7 +27,10 @@ jobs:
           node-version: 22
       - name: Traer el estado anterior
         run: |
-          if git fetch -q --depth=1 origin estado; then git show FETCH_HEAD:state.enc.json > state.enc.json; else echo "Sin rama estado: se usa el del repo"; fi
+          if git fetch -q --depth=1 origin estado; then
+            git show FETCH_HEAD:state.enc.json > state.enc.json
+            git show FETCH_HEAD:alertas.json > alertas.json 2>/dev/null || echo "Sin historial de controles todavía"
+          else echo "Sin rama estado: se usa el del repo"; fi
       - name: Leer wallets y actualizar datos
         id: collect
         run: node collector/collect.mjs
@@ -37,14 +40,17 @@ jobs:
           CAPITAL_JSON: ${{ secrets.CAPITAL_JSON }}
           HISTORY_START: ${{ vars.HISTORY_START }}
           RUN_BUDGET_MIN: '7'
+      # Se guarda siempre: si la corrida no se publica, state.enc.json sigue siendo el de la última corrida buena
+      # (el recolector no lo sobrescribe) y solo cambia alertas.json, el historial de controles (sin montos).
       - name: Guardar el estado (rama estado, un solo commit)
-        if: steps.collect.outputs.skip != 'true'
+        if: steps.collect.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/estado" && cp state.enc.json "$RUNNER_TEMP/estado/" && cd "$RUNNER_TEMP/estado"
           git init -q -b estado
-          git add state.enc.json
+          cp "$GITHUB_WORKSPACE/alertas.json" . 2>/dev/null || true
+          git add state.enc.json alertas.json 2>/dev/null || git add state.enc.json
           git -c user.name="tracker-bot" -c user.email="tracker-bot@users.noreply.github.com" commit -q -m "Estado cifrado"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" estado
       - uses: actions/configure-pages@v5
@@ -66,3 +72,10 @@ jobs:
         if: steps.collect.outputs.skip != 'true' && steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
         continue-on-error: true
+      # Controles automáticos: si encontraron un problema nuevo (o uno que sigue hace 6 h), la corrida termina en rojo
+      # y GitHub le manda un email al dueño del repo. El detalle está en el log del paso "Leer wallets".
+      - name: Avisar si un control encontró un problema
+        if: steps.collect.outputs.notify == 'true'
+        run: |
+          echo "::error title=Control del tracker::Un control automático encontró un problema. Ver las líneas CONTROL en el paso 'Leer wallets y actualizar datos'."
+          exit 1

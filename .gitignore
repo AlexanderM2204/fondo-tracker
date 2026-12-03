@@ -17,3 +17,5 @@ state.enc.json
 collector/capital.local.json
 !docs/logos/
 !docs/logos/**
+# historial de controles (vive en la rama estado)
+alertas.json

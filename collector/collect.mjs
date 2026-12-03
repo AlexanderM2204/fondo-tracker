@@ -12,6 +12,7 @@ import { tronWallet } from './lib/tron.mjs';
 import { groupMeta, MANUAL_TOKENS } from './lib/meta.mjs';
 import { tokenPositions, dailyBreakdown } from './lib/pnl.mjs';
 import { hlPost } from './lib/tokens.mjs';
+import { loadAlerts, settleAlerts, activeRuns } from './lib/checks.mjs';
 
 const PASSWORD = process.env.TRACKER_PASSWORD;
 const WALLETS = JSON.parse(process.env.WALLETS_JSON || '[]');
@@ -26,6 +27,9 @@ const CAPITAL = (() => {
     return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null;
   } catch (e) { console.error('CAPITAL_JSON inválido'); return null; }
 })();
+const ALERTS_FILE = process.env.ALERTS_FILE || 'alertas.json';
+const prevAlerts = loadAlerts(ALERTS_FILE);
+const findings = []; // automatic checks (see lib/checks.mjs)
 const AJUSTES = fs.existsSync(new URL('./ajustes.json', import.meta.url)) ? JSON.parse(fs.readFileSync(new URL('./ajustes.json', import.meta.url), 'utf8')) : {};
 
 // ------------------------------------------------------------------ state
@@ -174,6 +178,8 @@ const usdOf = (legs, t) => legs.reduce((a, [k, q]) => a + q * (pxAt(k, t) || 0),
   const ours = (k) => { const t = TOK[k]; return !t || t.native || isStableGroup(t.group) || NATIVE.has(t.group) || bought.has(t.group); };
   const spam = new Set(Object.keys(TOK).filter((k) => !ours(k)));
   // held tokens with real value that get dropped are logged by symbol, so a missed purchase is easy to spot
+  for (const h of H) if (spam.has(h.key) && h.val >= 50 && !events.some((e) => e.ins.some(([k]) => k === h.key)))
+    findings.push({ id: `token-sin-compra:${h.net}`, level: chainSources[h.net]?.complete === false || /none/.test(chainSources[h.net]?.source || '') ? 'aviso' : 'grave', msg: `Hay un token con saldo en ${h.net} sin ninguna transacción que explique cómo llegó (posible compra no leída).` });
   for (const h of H) if (spam.has(h.key) && h.val >= 50) log(`Descartado con saldo (sin compra registrada): ${TOK[h.key]?.sym} en ${h.net}`);
   for (let i = holdings.length - 1; i >= 0; i--) if (spam.has(holdings[i].key)) holdings.splice(i, 1);
   for (let i = H.length - 1; i >= 0; i--) if (spam.has(H[i].key)) H.splice(i, 1); // valued balances were built above
@@ -223,11 +229,12 @@ const keyOf = (e, k) => `${e.net}|${e.wallet}|${k}`;
     if (left > 0 && left * px >= 1 && left > sum + tol) {
       const firstHere = Math.min(...events.filter((e) => e.net === net && e.wallet === wallet && !e.inferred && e.t > 0).map((e) => e.t));
       const t = stored.length ? Date.now() : Number.isFinite(firstHere) ? firstHere - 1000 : list.length ? list[0][0] - 1000 : state.startMs;
-      stored.push({ t, q: left - sum, first: !stored.length }); sum = left;
+      stored.push({ t, q: left - sum, first: !stored.length }); if (stored.length > 1 && (left - sum) * px >= 50) findings.push({ id: `entrada-no-rastreada:${net}`, level: 'aviso', msg: `Apareció saldo en ${net} que el historial no explica.` }); sum = left;
     }
     while (stored.length && sum > Math.max(0, left) + tol) { const x = stored[stored.length - 1]; const cut = Math.min(x.q, sum - Math.max(0, left)); x.q -= cut; sum -= cut; if (x.q <= tol) stored.pop(); }
     for (const x of stored) events.push({ t: x.t, net, wallet, type: 'in', ins: [[key, x.q]], outs: [], tx: null, inferred: true, initial: !!x.first, label: x.first ? 'Saldo inicial' : 'Entrada no rastreada' });
     if (left < 0 && -left * px >= 1) events.push({ t: Date.now() - 60e3, net, wallet, type: 'out', outs: [[key, -left]], ins: [], tx: null, inferred: true, label: 'Salida no rastreada' });
+    if (left < 0 && -left * px >= 50) findings.push({ id: `salida-no-rastreada:${net}`, level: chainSources[net]?.complete === false || /none/.test(chainSources[net]?.source || '') ? 'aviso' : 'grave', msg: `Bajó un saldo en ${net} sin ninguna transacción que lo explique (posible movimiento no leído).` });
   }
 }
 
@@ -361,6 +368,7 @@ const navNow = round(NAV, 2);
 state.hourly = state.hourly.filter(([t]) => t > state.startMs);
 // every run stores its own point at its real time (overwriting an older point's value kept its old timestamp, so a
 // tranche could show up in the NAV before it shows up in the contributions); points older than 48 h are thinned
+const prevPoint = state.hourly.length ? state.hourly[state.hourly.length - 1].slice() : null;
 if (NAV > 0) {
   state.hourly.push([now, navNow]);
   const kept = [];
@@ -684,12 +692,51 @@ const data = {
   wallets: walletOut, logos: extraLogos, warnings,
   timings: timings.map((x) => ({ ...x })),
 };
+// ------------------------------------------------------------------ automatic checks
+{
+  const near = (a, b, tol) => Math.abs(a - b) <= tol;
+  const netsTotal = Object.values(nets).reduce((a, n) => a + n.val, 0);
+  if (!near(netsTotal, NAV, 1)) findings.push({ id: 'suma-redes', level: 'grave', msg: 'La suma de las redes no da el NAV.' });
+  if (CAPITAL && tranches.length && !near(data.capitalBruto - data.costosEntrada, APORTES, 1)) findings.push({ id: 'capital', level: 'grave', msg: 'Capital aportado menos costos de entrada no da lo que llegó al mercado.' });
+  const rows = closed.reduce((a, p) => a + p.net, 0);
+  if (!near(rows, realized, 2)) findings.push({ id: 'perps-filas', level: 'aviso', msg: 'Las filas de perps cerradas no suman el PnL realizado.' });
+  if (Math.abs(data.pnlSplit.otros) > Math.max(200, 0.01 * APORTES)) findings.push({ id: 'resultado-sin-clasificar', level: 'aviso', msg: 'Una parte grande del resultado no se explica por tokens ni perps.' });
+  const lastDay = dailyBreak[Object.keys(dailyBreak).sort().pop()];
+  if (lastDay && Math.abs(lastDay.ajuste || 0) > 25) findings.push({ id: 'ajuste-dia', level: 'aviso', msg: 'El desglose de hoy no cierra con el NAV (diferencia sin atribuir).' });
+  // a token that had a price and real value last run must not vanish from the NAV because its price feed failed
+  const nowValued = new Set(H.map((h) => h.key));
+  for (const [k, v] of Object.entries(state.valued || {})) if (v >= 50 && !nowValued.has(k) && holdings.some((h) => h.key === k && h.qty > 0)) findings.push({ id: `sin-precio:${TOK[k]?.net || '?'}`, level: 'grave', msg: `Un token con saldo se quedó sin precio en ${TOK[k]?.net || '?'}.` });
+  state.valued = Object.fromEntries(H.filter((h) => h.val >= 50).map((h) => [h.key, round(h.val, 2)]));
+  // sudden jump of the result between two runs (a glitch looks like this; a real move persists): hold once
+  if (prevPoint && now - prevPoint[0] < 2 * 3600e3) {
+    const dPnl = (NAV - APORTES) - (prevPoint[1] - aportesUntil(prevPoint[0]));
+    if (Math.abs(dPnl) > Math.max(500, 0.04 * NAV)) findings.push({ id: 'salto-resultado', level: activeRuns(prevAlerts, 'salto-resultado') >= 1 ? 'aviso' : 'grave', msg: 'El resultado cambió mucho desde la corrida anterior. Se retiene una corrida para confirmar que no es un error de lectura.' });
+  }
+  if (warnings.some((w) => /dirección desconocida/.test(w))) findings.push({ id: 'entrada-desconocida', level: 'aviso', msg: 'Entró dinero desde una dirección que no es del fondo; no se cuenta hasta que se confirme.' });
+  if (warnings.some((w) => /Solana: no se pudo leer una transacción/.test(w))) findings.push({ id: 'solana-ilegible', level: 'aviso', msg: 'Hay transacciones de Solana que no se pudieron leer.' });
+  if (warnings.some((w) => /suma de spot y perps difiere/.test(w))) findings.push({ id: 'hyperliquid-cuenta', level: 'aviso', msg: 'Los saldos de Hyperliquid no coinciden con el valor de cuenta que informa Hyperliquid.' });
+}
 // If any balance could not be read, the NAV would be incomplete: do not publish this run (the page keeps the last good
 // data; the next run, 10 minutes later, tries again).
 const balanceFail = warnings.filter((w) => /^(Hyperliquid (precios|cuenta|spot|staking|vaults|perpDexs)|[A-Za-z ]+ saldo nativo:|[A-Za-z ]+ tokens: |Solana (saldo|tokens)|Tron saldos)/.test(w));
-if (balanceFail.length && !process.env.FORCE_PUBLISH) {
-  log(`No se publica esta actualización: no se pudieron leer algunos saldos (${balanceFail.length}). Se reintenta en la próxima.`);
-  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'skip=true\n');
+if (balanceFail.length) findings.push({ id: 'lectura-saldos', level: 'grave', notifyAfter: 6, msg: 'No se pudieron leer algunos saldos (se avisa si sigue así una hora).' });
+// A network whose balances could not be read looks as if tokens vanished or appeared: those per-network findings are
+// a consequence of the failed read (already reported as lectura-saldos), not separate problems. Same id twice = once.
+const failedNets = new Set(balanceFail.map((w) => [...new Set(Object.values(TOK).map((t) => t.net))].find((n) => n && w.startsWith(n + ' '))).filter(Boolean));
+const seen = new Set();
+const checked = findings.filter((f) => {
+  const net = /^(token-sin-compra|salida-no-rastreada|entrada-no-rastreada|sin-precio):(.+)$/.exec(f.id)?.[2];
+  if (net && failedNets.has(net)) return false;
+  if (seen.has(f.id)) return false;
+  seen.add(f.id); return true;
+});
+const verdict = settleAlerts(ALERTS_FILE, prevAlerts, checked, now);
+const out = (k, v) => process.env.GITHUB_OUTPUT && fs.appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
+out('notify', verdict.notify ? 'true' : 'false');
+if (verdict.grave && !process.env.FORCE_PUBLISH) {
+  // nothing of this run is kept: the page and the state stay as in the last good run, and the next run tries again
+  log('No se publica esta actualización (control grave). La página sigue mostrando la última actualización buena.');
+  out('skip', 'true');
   process.exit(0);
 }
 fs.mkdirSync(OUT_DIR, { recursive: true });
