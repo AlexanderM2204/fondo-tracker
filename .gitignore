@@ -15,3 +15,5 @@ state.enc.json
 !docs/*.png
 # configuración privada del capital (en GitHub va como secret CAPITAL_JSON)
 collector/capital.local.json
+!docs/logos/
+!docs/logos/**

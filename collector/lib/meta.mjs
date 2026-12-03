@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import { getJSON, warn } from './http.mjs';
 import { TOK, HL } from './tokens.mjs';
-import { EXPLORERS } from './evm.mjs';
+import { EXPLORERS, CHAINS } from './evm.mjs';
 
 const MANUAL = JSON.parse(fs.readFileSync(new URL('../tokens-es.json', import.meta.url), 'utf8'));
 const NATIVE_CG = { ETH: 'ethereum', HYPE: 'hyperliquid', BNB: 'binancecoin', SOL: 'solana', BTC: 'bitcoin', KNTQ: 'kinetiq', TRX: 'tron', USDT: 'tether' };
@@ -43,6 +43,29 @@ async function hlLogoOk(name, cache) {
   return cache[k];
 }
 
+// Extra logo sources for tokens the main sources miss (sold tokens, small caps):
+// DexScreener token profile (any liquidity), Blockscout icon, Jupiter for Solana. Cached 14 days.
+async function extraLogo(t, cache) {
+  const id = t.mint || t.addr; if (!id) return null;
+  const k = `logo:${t.net}:${id}`, c = cache[k];
+  if (c && c.at > Date.now() - 14 * 864e5) return c.logo || null;
+  let logo = null;
+  const ch = CHAINS.find((x) => x.net === t.net);
+  const dsChain = t.net === 'Solana' ? 'solana' : t.net === 'Tron' ? 'tron' : ch?.ds;
+  try {
+    if (dsChain) {
+      const pairs = await getJSON(`https://api.dexscreener.com/tokens/v1/${dsChain}/${id}`, {}, 1);
+      const p = (pairs || []).filter((x) => x.baseToken?.address?.toLowerCase() === id.toLowerCase() && x.info?.imageUrl).sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0))[0];
+      logo = p?.info?.imageUrl || null;
+    }
+  } catch {}
+  try {
+    if (!logo && ch?.bs) { const r = await getJSON(`${ch.bs}/api/v2/tokens/${id}`, {}, 1); logo = r?.icon_url || null; }
+  } catch {}
+  cache[k] = { at: logo ? Date.now() : Date.now() - 13 * 864e5, logo };
+  return logo;
+}
+
 function explorerFor(t) {
   if (t.net === 'Solana') return `https://solscan.io/token/${t.mint}`;
   if (t.net === 'Tron') return t.native ? 'https://tronscan.org/#/token/0' : `https://tronscan.org/#/token20/${t.addr}`;
@@ -79,6 +102,8 @@ export async function groupMeta(group, keys, cache, missing) {
   for (const t of ts) if (t.net === 'Solana') { auto.logo ||= t.logo; auto.web ||= t.web; auto.x ||= xUrl(t.xUrl); }
   if (!auto.logo) for (const t of ts) if (t.logoList) { auto.logo = t.logoList; break; }
   if (!auto.logo && ts.some((t) => t.hlName)) auto.logo = (await hlLogoOk(main.hlName || group, cache)) || null;
+  if (!auto.logo && !man.logo) for (const t of ts) { if (t.native) continue; auto.logo = await extraLogo(t, cache); if (auto.logo) break; }
+  if (!auto.logo && !man.logo) auto.logo = (await hlLogoOk(group, cache)) || null;
 
   const desc = man.desc || null;
   const autoDesc = cg?.desc || auto.desc || null;
