@@ -161,6 +161,11 @@ footer{color:var(--fg-3);font-size:12px;text-align:center;margin-top:8px}
 .linkbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
 .empty-note{color:var(--fg-3);font-size:13px;padding:24px 4px;text-align:center}
 .more{display:flex;justify-content:center;margin-top:12px}
+.pager{display:flex;justify-content:center;align-items:center;gap:12px;margin-top:12px;font-size:12.5px;color:var(--fg-2)}
+.pager:empty{display:none}
+.pager button{all:unset;cursor:pointer;width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:8px;font-size:16px;color:var(--fg-2)}
+.pager button[aria-disabled="true"]{opacity:.35;cursor:default}
+.pager button:focus-visible{outline:2px solid var(--accent)}
 .more button{all:unset;cursor:pointer;font-size:12.5px;color:var(--fg-2);border:1px solid var(--line);border-radius:8px;padding:7px 14px}
 .more button:focus-visible{outline:2px solid var(--accent)}
 .calnav{display:inline-flex;gap:6px;align-items:center}
@@ -321,7 +326,7 @@ body.noscroll{overflow:hidden}
         <div class="bars" id="netBars"></div>
       </div>
     </div>
-    <div class="panel"><div class="ph"><h2>PnL por activo</h2><span class="hint">realizado + no realizado, desde el día 0 · tocá una fila para ver el detalle</span></div><div id="pnlBars"></div></div>
+    <div class="panel"><div class="ph"><h2>PnL por activo</h2><span class="hint">realizado + no realizado, desde el día 0 · tocá una fila para ver el detalle</span></div><div id="pnlBars"></div><div class="pager" id="pnlPager"></div></div>
     <div class="grid2e">
       <div class="panel"><div class="ph"><h2>Principales tenencias</h2><button class="linkbtn" type="button" data-go="tokens">Ver todas →</button></div><div class="mini" id="topHold"></div></div>
       <div class="panel"><div class="ph"><h2>PnL diario</h2><div class="seg" role="group" aria-label="Qué mostrar" id="calMode"><button data-c="total" aria-pressed="true">Total</button><button data-c="real" aria-pressed="false">Solo realizado</button></div><span class="calnav"><button type="button" id="calPrev" aria-label="Mes anterior">‹</button><span class="hint" id="calMonth"></span><button type="button" id="calNext" aria-label="Mes siguiente">›</button></span></div><div class="cal" id="cal"></div><div class="hint" style="margin-top:8px" id="calHint">Resultado de cada día sin contar aportes ni retiros. Tocá un día para ver de dónde salió.</div></div>
@@ -449,6 +454,7 @@ function tokLogo(sym,{chain=null,logo=null,cls:c=''}={}){
 }
 
 // ---------- render
+let pnlPage=0; const PNL_PER=10;
 let NAV=0, TOK=[], series=[], rangeD=0, metric='nav', bf='all', kf='all', q='', txShow=50, closedShow=20, calOff=0;
 function render(){
   NAV=D.nav; TOK=D.tokens;
@@ -706,11 +712,16 @@ function renderPnl(){
   if(Math.abs(D.pnlSplit.otros)>=1) rows.push({key:'__otros',name:'Puentes y comisiones',sym:'—',total:D.pnlSplit.otros,pct:null,sub:'costo de mover fondos entre redes'});
   rows.sort((a,b)=>b.total-a.total);
   const max=Math.max(1,...rows.map(r=>Math.abs(r.total)));
-  el.innerHTML=rows.map(r=>{const w=Math.abs(r.total)/max*50; const logo=r.key==='__perps'?tokLogo('PERPS',{logo:'https://app.hyperliquid.xyz/coins/HYPE.svg'}):r.key==='__otros'?tokLogo('·'):tokLogo(r.sym);
+  // pages of 10 rows, so the panel stays short as the fund trades more assets
+  const pages=Math.max(1,Math.ceil(rows.length/PNL_PER)); pnlPage=Math.min(pnlPage,pages-1);
+  const pg=document.getElementById('pnlPager');
+  pg.innerHTML=pages>1?`<button type="button" data-pg="-1" aria-label="Página anterior" aria-disabled="${pnlPage===0}">‹</button><span class="num">${pnlPage*PNL_PER+1}–${Math.min(rows.length,(pnlPage+1)*PNL_PER)} de ${rows.length}</span><button type="button" data-pg="1" aria-label="Página siguiente" aria-disabled="${pnlPage===pages-1}">›</button>`:'';
+  el.innerHTML=rows.slice(pnlPage*PNL_PER,(pnlPage+1)*PNL_PER).map(r=>{const w=Math.abs(r.total)/max*50; const logo=r.key==='__perps'?tokLogo('PERPS',{logo:'https://app.hyperliquid.xyz/coins/HYPE.svg'}):r.key==='__otros'?tokLogo('·'):tokLogo(r.sym);
     return `<div class="pb" tabindex="0" role="button" data-pnl="${esc(r.key)}"><div class="asset">${logo}<div style="min-width:0"><div>${esc(r.name)}${r.status?`<span class="chip2 ${r.status==='abierta'?'open':''}">${r.status==='abierta'?'Abierta':'Cerrada'}</span>`:''}</div><div class="muted" style="font-size:11px">${esc(r.sub||r.sym)}</div></div></div>
     <div class="pbt"><span class="mid"></span><span class="b" style="${r.total>=0?`left:50%;width:${w}%;background:var(--up)`:`right:50%;width:${w}%;background:var(--down)`}"></span></div>
     <span class="num r ${cls(r.total)}" style="text-align:right">${sgn(r.total)}</span><span style="text-align:right">${r.pct!=null?`<span class="pctb ${cls(r.pct)}">${sgn(r.pct,1,'%')}</span>`:''}</span></div>`}).join('');
 }
+document.getElementById('pnlPager').addEventListener('click',e=>{const b=e.target.closest('[data-pg]'); if(!b||b.getAttribute('aria-disabled')==='true') return; pnlPage+=+b.dataset.pg; renderPnl();});
 document.getElementById('pnlBars').addEventListener('click',e=>{const r=e.target.closest('[data-pnl]'); if(!r) return; const k=r.dataset.pnl; if(k==='__perps') go('perps'); else if(k==='__ingreso') go('capital'); else if(k!=='__otros') openTok(k);});
 document.getElementById('pnlBars').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.pnl){const k=e.target.dataset.pnl; if(k==='__perps') go('perps'); else if(k!=='__otros') openTok(k);}});
 
