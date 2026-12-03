@@ -367,6 +367,13 @@ if (NAV > 0) {
   for (const p of state.hourly) { const prev = kept[kept.length - 1]; if (!prev || p[0] > now - 48 * 3600e3 || p[0] - prev[0] >= 40 * 60e3) kept.push(p); }
   state.hourly = kept;
 }
+// one-time repair: on 2026-12-03 between 14:30 and 16:00 UTC the Solana reader could not read the new transaction
+// version, so UMBRA and RINGS were left out and the stored NAV points dipped by ~4.200 USD that never happened
+if (!state.seriesFix2) {
+  const a = Date.parse('2026-12-03T14:30:00Z'), b = Date.parse('2026-12-03T16:00:00Z');
+  state.hourly = state.hourly.filter(([t]) => t < a || t > b);
+  state.seriesFix2 = true;
+}
 // one-time repair of points stored that way: a point whose value already includes a capital flow that only happened
 // after its timestamp is moved to just after that flow
 if (!state.seriesFix1) {
