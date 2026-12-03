@@ -299,11 +299,15 @@
    "terminos": [
     {
      "t": "Rendimiento",
-     "d": "Cuánto ganó o perdió el fondo como si hubieras puesto US$ 100 el primer día. No lo mueven los aportes, por eso sirve para comparar con el mercado."
+     "d": "El resultado del fondo dividido por lo que llegó al mercado. Por ejemplo, US$ 200 de resultado sobre US$ 32.665 invertidos es +0,6%. Para un período (hoy, la semana) se divide por lo que valía el fondo al empezar más lo que entró en ese período."
     },
     {
      "t": "Umbral (bono del Tesoro)",
-     "d": "Lo que habría rendido la plata en bonos del Tesoro de EE.UU. en el mismo período. Es el mínimo a superar: recién por encima se cobra comisión de éxito."
+     "d": "Lo que habría ganado el mismo capital en bonos del Tesoro de EE.UU., entrando en las mismas fechas que cada tramo. Es el mínimo a superar: recién por encima se cobra comisión de éxito."
+    },
+    {
+     "t": "Comparación con el mercado",
+     "d": "Lo que habría ganado el mismo capital, entrando en las mismas fechas que cada tramo, si se hubiera invertido en el S&P 500, el Nasdaq, BTC, ETH o HYPE. Se mide en dólares y sobre la misma base que el fondo, así las cifras se comparan directamente."
     },
     {
      "t": "Tramo",

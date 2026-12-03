@@ -178,13 +178,6 @@ td a.ext{color:var(--fg-3);text-decoration:none;font-size:12px}
 @media (hover:hover){td a.ext:hover{color:var(--fg)}}
 .badge-auto{font-size:11px;color:var(--fg-3);margin-top:6px}
 .flowtag{font-size:10.5px;color:var(--fg-3);margin-left:6px}
-.bridge{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;align-items:stretch}
-.bridge .bs{background:var(--panel-2);border-radius:10px;padding:10px 12px;min-width:0;position:relative}
-.bridge .bs.tot{outline:1px solid var(--line)}
-.bridge .bs .lbl{font-size:11px;color:var(--fg-3);line-height:1.3}
-.bridge .bs .v{font-family:"IBM Plex Mono",monospace;font-size:17px;margin-top:4px;white-space:nowrap}
-.bridge .bs .s{font-size:11px;color:var(--fg-3);margin-top:2px}
-@media (max-width:1000px){.bridge{grid-template-columns:repeat(2,minmax(0,1fr))}.bridge .bs.nav{grid-column:1/-1}}
 .story{font-size:14.5px;line-height:1.65;color:var(--fg-2)}
 .story p{margin:0 0 6px}
 .note-in{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--panel-2);font-size:13px;line-height:1.5;color:var(--fg-2)}
@@ -317,7 +310,6 @@ body.noscroll{overflow:hidden}
   <section data-view="resumen" class="wrap" style="padding:0;gap:16px">
     <div id="alerts" style="display:flex;flex-direction:column;gap:8px"></div>
     <div class="kpis" id="kpis"></div>
-    <div class="panel" id="bridgeP" hidden><div class="ph"><h2>Del capital aportado al valor de hoy</h2><span class="hint">el resultado se mide desde lo que llegó al mercado</span></div><div class="bridge" id="bridge"></div><div class="hint" id="bridgeNote" style="margin-top:10px"></div></div>
     <div class="panel"><div class="ph"><h2>Resumen de la semana</h2><span class="hint" id="storyHint"></span></div><div class="story" id="story"></div></div>
     <div class="grid2">
       <div class="panel">
@@ -471,7 +463,7 @@ function render(){
   document.getElementById('freshDot').style.background=mins<120?'var(--up)':'var(--s4)';
   document.getElementById('netsChip').textContent=`${D.wallets.length} wallets · ${D.nets.length} redes`;
   (D.positions||[]).forEach(p=>{if(p.logo&&!LOGO[p.g]) LOGO[p.g]=p.logo});
-  renderAlerts(); renderKpis(); renderBridge(); renderStory(); renderAlloc(); renderPnl(); renderTop(); renderCal(); draw(); renderTokens(); renderPos(); renderPerps(); renderTx(); renderNets(); renderCapital();
+  renderAlerts(); renderKpis(); renderStory(); renderAlloc(); renderPnl(); renderTop(); renderCal(); draw(); renderTokens(); renderPos(); renderPerps(); renderTx(); renderNets(); renderCapital();
   const wb=document.getElementById('warnBox'); wb.hidden=!D.warnings?.length;
   document.getElementById('warnList').innerHTML=(D.warnings||[]).map(w=>`<li>${esc(w)}</li>`).join('');
 }
@@ -479,27 +471,14 @@ function render(){
 function renderKpis(){
   const d24=D.d24, d7=D.d7, ps=D.perpStats, perpPnl=ps.realized+ps.unreal;
   const k=[
-    {cls:'hero',lbl:'NAV · valor del fondo',val:usd(NAV),sub:(()=>{const ds=Object.keys(D.dailyBreak||{}).sort(), t=ds.length?D.dailyBreak[ds[ds.length-1]].total:null; if(t==null) return ''; const pts=D.perf?.pts||[], a=pts[pts.length-2], b=pts[pts.length-1], pc=a&&b&&a.fund>0?(b.fund/a.fund-1)*100:null; return `<span class="${cls(t)}">${sgn(t)} (${pc!=null?sgn(pc,2,'%'):'—'})</span> hoy`})()},
-    {lbl:'PnL total',val:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span>`,sub:(D.aportes>0?`${sgn(D.pnl/D.aportes*100,1,'%')} sobre lo que llegó al mercado`:'')+(D.pnlSplit?` · tokens <span class="${cls(D.pnlSplit.tokens)}">${sgn(D.pnlSplit.tokens)}</span> · perps <span class="${cls(D.pnlSplit.perps)}">${sgn(D.pnlSplit.perps)}</span>`:'')},
-    {lbl:'Rendimiento',val:D.perf?`<span class="${cls(D.perf.twr)}">${sgn(D.perf.twr,2,'%')}</span>`:'—',sub:D.perf?(D.perf.umbral?`Tesoro ${sgn(D.perf.umbral.rinde,2,'%')} · `:'')+`S&P ${sgn(D.perf.bench.SP500,1,'%')} · desde el inicio`:''},
-    {lbl:'Capital aportado',val:usd(D.capitalBruto??D.aportes),sub:D.capital?`${D.capital.tramos.filter(t=>t.estado==='recibido').length} de ${D.capital.tramos.length} tramos${D.costosEntrada>=1?` · costos de entrada <span class="muted">${sgn(-D.costosEntrada)}</span>`:''}`:''},
+    {cls:'hero',lbl:'NAV · valor del fondo',val:usd(NAV),sub:(()=>{const t=D.perf?.today; return t?`<span class="${cls(t.usd)}">${sgn(t.usd)} (${t.pct!=null?sgn(t.pct,2,'%'):'—'})</span> hoy`:''})()},
+    {lbl:'Resultado',val:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span>`,sub:(D.aportes>0?`${sgn(D.pnl/D.aportes*100,1,'%')} sobre ${usd(D.aportes)} invertidos`:'')+(D.pnlSplit?` · tokens <span class="${cls(D.pnlSplit.tokens)}">${sgn(D.pnlSplit.tokens)}</span> · perps <span class="${cls(D.pnlSplit.perps)}">${sgn(D.pnlSplit.perps)}</span>`:'')},
+    (()=>{const b=D.perf?.bench?.SP500, tb=D.perf?.umbral; return {lbl:'Mismo capital en el S&P 500',val:b?`<span class="${cls(b.usd)}">${sgn(b.usd)}</span>`:'—',sub:b?`${sgn(b.pct,1,'%')}${tb?` · en bonos del Tesoro <span class="${cls(tb.usd)}">${sgn(tb.usd)}</span> (${sgn(tb.pct,2,'%')})`:''} · con las mismas fechas de entrada`:''}})(),
+    {lbl:'Capital aportado',val:usd(D.capitalBruto??D.aportes),sub:D.capital?`${D.capital.tramos.filter(t=>t.estado==='recibido').length} de ${D.capital.tramos.length} tramos${D.costosEntrada>=1?` · costos de entrada <span class="muted">${sgn(-D.costosEntrada)}</span> · llegó al mercado ${usd(D.aportes)}`:''}`:''},
   ];
   document.getElementById('kpis').innerHTML=k.map(x=>`<div class="kpi ${x.cls||''}"><div class="lbl">${x.lbl}</div><div class="val num">${x.val}</div><div class="sub num">${x.sub}</div></div>`).join('');
 }
 
-function renderBridge(){
-  const P=document.getElementById('bridgeP'), ce=D.costosEntrada||0, bruto=D.capitalBruto??D.aportes;
-  P.hidden=!(D.capital&&ce>=1); if(P.hidden) return;
-  const st=[
-    ['Capital aportado',usd(bruto),'lo que pusieron los inversores',''],
-    ['Costos de entrada',`<span class="muted">${sgn(-ce)}</span>`,'pasar los dólares a cripto',''],
-    ['Llegó al mercado',usd(D.aportes),'desde acá se mide el resultado','tot'],
-    ['Resultado del fondo',`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span>`,D.aportes>0?`${sgn(D.pnl/D.aportes*100,1,'%')} · tokens y perps`:'tokens y perps',''],
-    ['NAV hoy',usd(NAV),'valor del fondo','tot nav'],
-  ];
-  document.getElementById('bridge').innerHTML=st.map(([l,v,s2,c])=>`<div class="bs ${c}"><div class="lbl">${l}</div><div class="v">${v}</div><div class="s">${s2}</div></div>`).join('');
-  document.getElementById('bridgeNote').textContent='Los costos de entrada son la comisión de la financiera y lo usado en BloFin al ingresar cada tramo. No dependen de cómo se maneja el fondo, por eso no se cuentan en el resultado. El detalle por tramo está en la pestaña Capital.';
-}
 function renderAlloc(){
   const B=D.byBlock, C=2*Math.PI*56; let off=0, s='';
   BLOCKS.forEach(b=>{const f=(B[b.id]||0)/NAV; if(f<=0) return; s+=`<circle cx="75" cy="75" r="56" fill="none" stroke="${b.c}" stroke-width="18" stroke-dasharray="${Math.max(0,f*C-2)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 75 75)"><title>${b.name}: ${fmt(f*100,1)}%</title></circle>`; off+=f*C;});
@@ -654,30 +633,31 @@ document.getElementById('glQ').addEventListener('input',e=>{glQ=e.target.value;r
 
 function go(tab){document.querySelectorAll('#tabs button').forEach(x=>x.setAttribute('aria-selected',x.dataset.tab===tab));document.querySelectorAll('[data-view]').forEach(s=>s.hidden=s.dataset.view!==tab);if(tab==='resumen') draw(); if(tab==='glosario') loadGlossary();}
 
-// ---------- performance vs market: US$ 100 on day 0
+const kfmt=v=>Math.abs(v)>=1000?fmt(v/1000,1)+'k':fmt(v,0);
+// ---------- performance vs market: result in US$ of the same capital, entering on the same dates
 const SER=[{k:'fund',n:'Fondo',c:'#C5E89A',w:2.6},{k:'TBILL',n:'Tesoro EE.UU. (umbral)',c:'#F2D27A',w:1.6,dash:'5 4'},{k:'SP500',n:'S&P 500',c:'#D7DEE6',w:1.3},{k:'NDX',n:'Nasdaq 100',c:'#B48CF2',w:1.3},{k:'BTC',n:'BTC',c:'#F7931A',w:1.3},{k:'ETH',n:'ETH',c:'#8FA3E8',w:1.3},{k:'HYPE',n:'HYPE',c:'#5FE3C8',w:1.3}];
 function drawPerf(){
   const P=D.perf; if(!P){svg.innerHTML='';return}
   const cut=rangeD?D.updatedAt-rangeD*864e5:0; let view=P.pts.filter(p=>p.t>=cut); if(view.length<2) view=P.pts.slice(-2);
-  // rebase to 100 at the start of the visible period
-  const b=view[0]; view=view.map(p=>{const o={t:p.t}; for(const s of SER) o[s.k]=p[s.k]!=null&&b[s.k]?p[s.k]/b[s.k]*100:null; return o});
+  // result gained since the start of the visible period
+  const b=view[0]; view=view.map(p=>{const o={t:p.t}; for(const s of SER) o[s.k]=p[s.k]!=null&&b[s.k]!=null?p[s.k]-b[s.k]:null; return o});
   const W=box.clientWidth||600, Hh=320, pl=8, pr=64, pt=14, pb=26;
   svg.setAttribute('viewBox',`0 0 ${W} ${Hh}`);
-  const ys=view.flatMap(p=>SER.map(s=>p[s.k]).filter(v=>v!=null)); let lo=Math.min(...ys), hi=Math.max(...ys); const pad=(hi-lo)*0.12||1; lo-=pad; hi+=pad;
+  const ys=view.flatMap(p=>SER.map(s=>p[s.k]).filter(v=>v!=null)); let lo=Math.min(...ys), hi=Math.max(...ys); lo=Math.min(lo,0); hi=Math.max(hi,0); const pad=(hi-lo)*0.12||1; lo-=pad; hi+=pad;
   const t0=view[0].t, span=Math.max(1,view[view.length-1].t-t0);
   const x=t=>pl+(t-t0)*(W-pl-pr)/span, y=v=>pt+(hi-v)*(Hh-pt-pb)/(hi-lo);
-  let g=''; for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,yy=y(v); g+=`<line x1="${pl}" x2="${W-pr}" y1="${yy}" y2="${yy}" stroke="#1F3B34"/><text x="${W-pr+8}" y="${yy+4}" fill="#73897F" font-size="11" font-family="IBM Plex Mono,monospace">${fmt(v,0)}</text>`}
-  if(lo<100&&hi>100) g+=`<line x1="${pl}" x2="${W-pr}" y1="${y(100)}" y2="${y(100)}" stroke="#A9BDB3" stroke-dasharray="4 4" opacity=".5"/>`;
+  let g=''; for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,yy=y(v); g+=`<line x1="${pl}" x2="${W-pr}" y1="${yy}" y2="${yy}" stroke="#1F3B34"/><text x="${W-pr+8}" y="${yy+4}" fill="#73897F" font-size="11" font-family="IBM Plex Mono,monospace">${kfmt(v)}</text>`}
+  g+=`<line x1="${pl}" x2="${W-pr}" y1="${y(0)}" y2="${y(0)}" stroke="#A9BDB3" stroke-dasharray="4 4" opacity=".5"/>`;
   const nt=W<500?3:5; for(let i=0;i<=nt;i++){const t=t0+span*i/nt; g+=`<text x="${x(t)}" y="${Hh-6}" fill="#73897F" font-size="11" text-anchor="${i===0?'start':i===nt?'end':'middle'}" font-family="IBM Plex Sans,sans-serif">${dt(t,{day:'2-digit',month:'short'})}</text>`}
   for(const s of [...SER].reverse()){const pts=view.filter(p=>p[s.k]!=null); if(pts.length<2) continue; g+=`<path d="${pts.map((p,i)=>`${i?'L':'M'}${x(p.t).toFixed(1)},${y(p[s.k]).toFixed(1)}`).join('')}" fill="none" stroke="${s.c}" stroke-width="${s.w}" ${s.dash?`stroke-dasharray="${s.dash}"`:''} ${s.k==='fund'||s.k==='TBILL'?'':'opacity=".8"'}/>`}
   svg.innerHTML=g+`<line id="cross" y1="${pt}" y2="${Hh-pb}" stroke="#A9BDB3" stroke-dasharray="3 3" opacity="0"/><rect x="${pl}" y="0" width="${W-pl-pr}" height="${Hh}" fill="transparent" id="hit"/>`;
   const L=view[view.length-1];
-  document.getElementById('chartLegend').innerHTML=SER.map(s=>L[s.k]!=null?`<span><i style="background:${s.c}${s.dash?';background:repeating-linear-gradient(90deg,'+s.c+' 0 5px,transparent 5px 9px)':''}"></i>${s.n} <b class="num ${cls(L[s.k]-100)}">${sgn(L[s.k]-100,1,'%')}</b></span>`:'').join('')+'<span class="muted">· US$ 100 al inicio del período, sin contar aportes; el Tesoro es el umbral del fondo</span>';
+  document.getElementById('chartLegend').innerHTML=SER.map(s=>L[s.k]!=null?`<span><i style="background:${s.c}${s.dash?';background:repeating-linear-gradient(90deg,'+s.c+' 0 5px,transparent 5px 9px)':''}"></i>${s.n} <b class="num ${cls(L[s.k])}">${sgn(L[s.k])}</b></span>`:'').join('')+'<span class="muted">· resultado en US$ del mismo capital, entrando en las mismas fechas que cada tramo; el Tesoro es el umbral del fondo</span>';
   const hit=svg.querySelector('#hit'), cross=svg.querySelector('#cross');
   const move=e=>{const r=svg.getBoundingClientRect(); const cx=((e.touches?e.touches[0].clientX:e.clientX)-r.left)*(W/r.width); const tt=t0+(cx-pl)/(W-pl-pr)*span;
     let p=view[0]; for(const q of view) if(Math.abs(q.t-tt)<Math.abs(p.t-tt)) p=q;
     cross.setAttribute('x1',x(p.t));cross.setAttribute('x2',x(p.t));cross.setAttribute('opacity',1);
-    tip.innerHTML=`<div class="muted">${dt(p.t,{day:'2-digit',month:'short',year:'numeric'})}</div>`+SER.map(s=>p[s.k]!=null?`<div class="num"><span style="color:${s.c}">■</span> ${s.n} ${fmt(p[s.k],1)} <span class="${cls(p[s.k]-100)}">(${sgn(p[s.k]-100,1,'%')})</span></div>`:'').join('');
+    tip.innerHTML=`<div class="muted">${dt(p.t,{day:'2-digit',month:'short',year:'numeric'})}</div>`+SER.map(s=>p[s.k]!=null?`<div class="num"><span style="color:${s.c}">■</span> ${s.n} <span class="${cls(p[s.k])}">${sgn(p[s.k])}</span></div>`:'').join('');
     tip.style.left=Math.min(Math.max(x(p.t)*r.width/W,90),r.width-90)+'px'; tip.style.top=y(p.fund)*r.height/Hh+'px'; tip.style.opacity=1;};
   const out=()=>{cross.setAttribute('opacity',0);tip.style.opacity=0};
   hit.addEventListener('mousemove',move);hit.addEventListener('touchmove',move,{passive:true});hit.addEventListener('touchstart',move,{passive:true});hit.addEventListener('mouseleave',out);hit.addEventListener('touchend',out);
@@ -694,7 +674,7 @@ function renderRisk(){
     ['Apalancamiento',`${fmt(R.lev,2)}x`,`exposición bruta ${usd(R.gross)}`],
     ['Mayor posición',R.top?`${fmt(R.top.pct,1)}%`:'—',R.top?`${esc(R.top.name)} (${esc(R.top.g)})`:''],
     ['Reserva en stables',`${fmt(R.cashPct,1)}%`,usd(R.cash)],
-    ['Peor caída',D.perf?`${fmt(D.perf.maxDD,1)}%`:'—','desde un máximo, sin contar aportes'],
+    ['Peor caída',D.perf?`${sgn(D.perf.maxDDusd)} (${fmt(D.perf.maxDD,1)}%)`:'—','del resultado desde su máximo, sobre lo invertido'],
   ];
   document.getElementById('risk').innerHTML=tiles.map(([l,v,s])=>`<div class="stat"><div class="lbl">${l}</div><div class="val num">${v}</div><div class="muted" style="font-size:11.5px;margin-top:3px">${s}</div></div>`).join('');
 }
@@ -715,13 +695,13 @@ function renderStory(){
   const open=D.openPerps.map(p=>`${p.side} ${esc(p.name)} ${p.lev}x`);
   const spotOpen=(D.positions||[]).filter(p=>p.status==='abierta'&&p.val>=50).length;
   document.getElementById('storyHint').textContent=`${dt(Date.parse(last[0]+'T12:00:00Z'),{day:'numeric',month:'short'})} – hoy`;
-  const pct=P?.d7??null; // time-weighted, so new capital during the week does not dilute it
-  const best=pos.filter(([k])=>k!=='__otros');
+  const W=P?.week;
+  const best=pos.filter(([k])=>k!=='__otros'), worst=neg.filter(([k])=>k!=='__otros');
   const nOpen=D.openPerps.length;
   document.getElementById('story').innerHTML=
-   `<p>En los últimos 7 días el fondo ${tot>=0?'ganó':'perdió'} <b class="${cls(tot)}">${usd(Math.abs(tot))}</b>${pct!=null?` (<b class="${cls(tot)}">${sgn(pct,1,'%')}</b>)`:''}.${best.length?` Lo que más sumó: ${list(best)}.`:''}</p>`+
+   `<p>En los últimos 7 días el fondo ${tot>=0?'ganó':'perdió'} <b class="${cls(tot)}">${usd(Math.abs(tot))}</b>${W?.pct!=null?` (<b class="${cls(tot)}">${sgn(W.pct,1,'%')}</b> sobre ${usd(W.base)}: lo que valía al empezar la semana más lo que entró)`:''}.${best.length?` Lo que más sumó: ${list(best)}.`:''}${worst.length?` Lo que más restó: ${list(worst)}.`:''}</p>`+
    (()=>{const tr=(D.capital?.tramos||[]).filter(t=>t.estado==='recibido'&&t.fecha&&dayOf(t.fecha)>=last[0]); return tr.length?`<p>Esta semana entró ${tr.map(t=>`el ${esc(t.nombre)} (${usd(t.bruto)}; llegaron al mercado ${usd(t.invertido??t.neto)})`).join(' y ')}. Es capital nuevo: no suma al resultado, y su costo de entrada tampoco resta.</p>`:''})()+
-   `<p>Desde el inicio rinde <b class="${cls(P?.twr)}">${P?sgn(P.twr,1,'%'):'—'}</b>${P?`, contra ${P.umbral?`${sgn(P.umbral.rinde,2,'%')} del bono del Tesoro y `:''}${sgn(P.bench.SP500,1,'%')} del S&P 500 en el mismo período`:''}.</p>`+
+   (P?.total?`<p>Desde el inicio el resultado es <b class="${cls(P.total.usd)}">${sgn(P.total.usd)}</b> (<b class="${cls(P.total.usd)}">${sgn(P.total.pct,1,'%')}</b> sobre los ${usd(P.total.base)} que llegaron al mercado).${P.bench?.SP500?` El mismo capital, entrando en las mismas fechas, habría hecho ${sgn(P.bench.SP500.usd)} (${sgn(P.bench.SP500.pct,1,'%')}) en el S&P 500${P.umbral?` y ${sgn(P.umbral.usd)} (${sgn(P.umbral.pct,2,'%')}) en bonos del Tesoro`:''}.`:''}</p>`:'')+
    `<p>Hoy: ${R?`${fmt(R.cashPct,0)}% en stablecoins`:'—'}${nOpen?` y ${nOpen===1?'1 posición abierta':nOpen+' posiciones abiertas'} en perps (${D.openPerps.map(p=>esc(p.name)).join(', ')})`:''}.</p>`;
 }
 

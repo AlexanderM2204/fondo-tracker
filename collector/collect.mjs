@@ -437,21 +437,6 @@ if (!state.seriesFix1) {
   state.series = recon.filter(([t]) => t < firstHourly - 30 * 60e3).concat(state.hourly).filter(([t]) => t >= day0 - 3600e3);
   state.day0 = day0;
 }
-const series = state.series.map(([t, v]) => [t, v, round(aportesUntil(t), 2)]);
-const navAt = (t) => { let v = null; for (const [ts, y] of series) { if (ts <= t) v = y; else break; } return v; };
-const perf = (ms) => { const t = now - ms, v0 = navAt(t); if (v0 == null) return null; const fl = flows.filter((f) => f.t > t).reduce((a, f) => a + f.usd, 0); const d = NAV - v0 - fl; return { usd: round(d, 2), pct: v0 > 0 ? round(d / v0 * 100, 3) : null }; };
-const daily = {};
-{
-  const ends = {};
-  for (const [t, v] of series) ends[dayKey(t)] = v;
-  const days = Object.keys(ends).sort();
-  for (let i = 1; i < days.length; i++) {
-    const d = days[i], fl = flows.filter((f) => dayKey(f.t) === d).reduce((a, f) => a + f.usd, 0);
-    daily[d] = round(ends[d] - ends[days[i - 1]] - fl, 2);
-  }
-  if (days.length) { const d = days[0], fl = flows.filter((f) => dayKey(f.t) === d).reduce((a, f) => a + f.usd, 0); daily[d] = round(ends[d] - fl, 2); }
-}
-
 // ------------------------------------------------------------------ PnL by token and daily breakdown
 const positions = tokenPositions(events, H);
 const posOf = Object.fromEntries(positions.map((p) => [p.g, p]));
@@ -459,14 +444,70 @@ const perpFills = fills.filter((f) => !(f.coin.startsWith('@') || f.coin.include
 await timed('Precios de perps (desglose diario)', async () => {
   for (const c of new Set(perpFills.map((f) => f.coin))) { const t = reg('perp|' + c, { net: 'Hyperliquid', sym: c, group: 'PERP:' + c, hlPerpCoin: c }); await ensureHistory(t.key, DAY0 - 3600e3); }
 });
-const dailyBreak = dailyBreakdown({ events, holdings: H, day0: DAY0, now, perpFills, funding, perpMarks: (coin, T) => pxAt('perp|' + coin, T), openPerps, pnlTotal: NAV - APORTES, entryCosts });
-{ const ds = Object.keys(dailyBreak).sort(), lb = dailyBreak[ds[ds.length - 1]]; if (lb && Math.abs(lb.ajuste) > 25) log(`Desglose diario: ${round(lb.ajuste, 2)} USD sin atribuir hoy (revisar si falta un movimiento)`); }
-for (const [d, b] of Object.entries(dailyBreak)) daily[d] = b.total; // the calendar shows the attributed daily PnL
+const dailyBreak = dailyBreakdown({ events, holdings: H, day0: DAY0, now, perpFills, funding, perpMarks: (coin, T) => pxAt('perp|' + coin, T), openPerps, pnlTotal: null, entryCosts });
+
+// ------------------------------------------------------------------ one NAV path for everything
+// The day-by-day attribution (token quantities × prices, perps) and the NAV series (a snapshot every run, plus a
+// reconstruction for the time before snapshots existed) are two estimates of the same thing. They are reconciled here
+// so the chart, the calendar, the weekly summary and every percentage come from the same numbers:
+//  - a day ends at the NAV the tracker measured at that moment, when there is a snapshot within 35 minutes on both
+//    sides (interpolated) and no capital moved in between; today ends at the NAV of this run;
+//  - otherwise it ends at the previous day's end plus that day's attributed PnL and the capital that came in;
+//  - the difference between a measured day and its attributed parts is the "ajuste de valuación" (small ones,
+//    25 USD or less, are gas and rounding and go with bridges and fees);
+//  - the reconstructed part of the series is pinned to those day ends (its Hyperliquid part comes from an account
+//    history that is hours apart, so between two points it can lag the real value by a few hundred dollars).
+const dayEnds = (() => {
+  const days = Object.keys(dailyBreak).sort();
+  const T = (i) => (i === days.length - 1 ? now : Date.parse(days[i] + 'T03:00:00Z') + 864e5);
+  const snaps = state.hourly;
+  const moved = (a, b) => flows.some((f) => f.t > a && f.t <= b);
+  const measuredAt = (t) => {
+    let a = null, b = null;
+    for (const p of snaps) { if (p[0] <= t) a = p; else { b = p; break; } }
+    if (!a) return null;
+    if (t - a[0] <= 10 * 60e3 && !moved(a[0], t)) return a[1];
+    if (!b || t - a[0] > 35 * 60e3 || b[0] - t > 35 * 60e3 || moved(a[0], b[0])) return null;
+    return a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0]);
+  };
+  const out = []; let prev = 0;
+  days.forEach((d, i) => {
+    const b = dailyBreak[d], Te = T(i), T0 = i ? T(i - 1) : -Infinity;
+    const fl = flows.filter((f) => f.t > T0 && f.t <= Te).reduce((a, f) => a + f.usd, 0);
+    const parts = b.total, measured = i === days.length - 1 ? NAV : measuredAt(Te);
+    const end = measured ?? prev + parts + fl;
+    const total = end - prev - fl, adj = total - parts;
+    if (Math.abs(adj) <= 25) b.otros = round(b.otros + adj, 2); else b.ajuste = round(adj, 2);
+    b.total = round(total, 2);
+    out.push({ d, t: Te, start: prev, end, flows: fl, measured: measured != null });
+    prev = end;
+  });
+  return out;
+})();
+{
+  // pin the reconstructed points (before the first snapshot) to the day ends, shifting each one by the offset
+  // interpolated between the day ends around it
+  const firstReal = state.hourly.length > 1 ? state.hourly[0][0] - 30 * 60e3 : now;
+  const raw = state.series.slice();
+  const rawAt = (t) => { let a = null; for (const p of raw) { if (p[0] <= t) a = p; else return a ? a[1] + (p[1] - a[1]) * (t - a[0]) / (p[0] - a[0]) : p[1]; } return a?.[1] ?? null; };
+  const knots = [[DAY0, 0], ...dayEnds.filter((e) => e.t < firstReal).map((e) => [e.t, e.end - (rawAt(e.t) ?? e.end)]), [firstReal, 0]];
+  const offAt = (t) => { for (let i = 1; i < knots.length; i++) if (t <= knots[i][0]) { const [a, oa] = knots[i - 1], [b, ob] = knots[i]; return b > a ? oa + (ob - oa) * (t - a) / (b - a) : ob; } return 0; };
+  state.series = state.series.map(([t, v]) => (t < firstReal ? [t, round(v + offAt(t), 2)] : [t, v]));
+}
+{ const lb = dailyBreak[dayEnds[dayEnds.length - 1]?.d]; if (lb && Math.abs(lb.ajuste) > 25) log(`Desglose diario: ${round(lb.ajuste, 2)} USD de hoy sin atribuir a un activo (revisar si falta un movimiento)`); }
+const series = state.series.map(([t, v]) => [t, v, round(aportesUntil(t), 2)]);
+const navAt = (t) => { let v = null; for (const [ts, y] of series) { if (ts <= t) v = y; else break; } return v; };
+const perf = (ms) => { const t = now - ms, v0 = navAt(t); if (v0 == null) return null; const fl = flows.filter((f) => f.t > t).reduce((a, f) => a + f.usd, 0); const d = NAV - v0 - fl; return { usd: round(d, 2), pct: v0 > 0 ? round(d / v0 * 100, 3) : null }; };
+const daily = Object.fromEntries(Object.entries(dailyBreak).map(([d, b]) => [d, b.total])); // the calendar
+
 const perpsTotal = realized + unreal;
 
-// ------------------------------------------------------------------ performance: "US$ 100 on day 0", time-weighted
-// Each day's return = that day's PnL / (NAV at the start of the day + money that came in that day), chained.
-// Contributions do not move the curve, so it compares with BTC, ETH and HYPE over the same period.
+// ------------------------------------------------------------------ performance
+// Every percentage has its base in dollars, so it can be checked with a calculator:
+//  - since the start: result / capital that reached the market;
+//  - a period (today, 7 days): result of the period / (NAV when it started + capital that came in during it);
+//  - benchmarks: what the same capital, entering on the same dates, would have made in each one:
+//    Σ tranche × (price now / price when the tranche came in − 1), over the same base as the fund.
 // Benchmarks: crypto (BTC, ETH, HYPE), US stocks (S&P 500 and Nasdaq 100, via trade[XYZ] index perps on Hyperliquid)
 // and the US Treasury rate (FRED, 3-month by default): the fund's hurdle — performance fees only above it.
 const BENCH = [{ k: 'BTC', coin: 'BTC' }, { k: 'ETH', coin: 'ETH' }, { k: 'HYPE', coin: 'HYPE' }, { k: 'SP500', coin: 'xyz:SP500' }, { k: 'NDX', coin: 'xyz:XYZ100' }];
@@ -499,49 +540,40 @@ const tbillIndex = (() => {
   };
 })();
 const perfOut = (() => {
-  const days = Object.keys(dailyBreak).sort();
-  const dayEndT = (d) => Date.parse(d + 'T03:00:00Z') + 864e5;
-  const navEnd = (d) => { const T = dayEndT(d); let v = null; for (const [ts, y] of state.series) { if (ts <= T) v = y; else break; } return v; };
-  const b0 = Object.fromEntries(BENCH.map((b) => [b.k, pxAt('bench|' + b.k, DAY0)]));
-  const pts = [{ t: DAY0, fund: 100, ...Object.fromEntries(BENCH.map((b) => [b.k, 100])), TBILL: tbillIndex ? 100 : null }];
-  let idx = 100, peak = 100, maxDD = 0;
-  const rets = [];
-  // time-weighted return: a day with a capital flow is split at the moment of the flow, using the NAV just before it,
-  // so each part of the day is measured on the capital that was actually invested then
-  const navBefore = (t, lo) => { let v = null; for (const [ts, y] of state.series) { if (ts < t && ts >= lo) v = y; else if (ts >= t) break; } return v; };
-  days.forEach((d, i) => {
-    const prevEnd = i ? navEnd(days[i - 1]) || 0 : 0, dStart = dayEndT(d) - 864e5;
-    let start = prevEnd, done = 0, g = 1, lo = dStart;
-    for (const f of flows.filter((x) => dayKey(x.t) === d).sort((a, b) => a.t - b.t)) {
-      // only NAV points taken after the previous flow count; with none in between, nothing changed in that gap
-      const nb = navBefore(f.t, lo) ?? start;
-      lo = f.t + 1;
-      const seg = nb - start;
-      if (start > 0) g *= 1 + seg / start;
-      done += seg; start = nb + f.usd;
-    }
-    const rest = dailyBreak[d].total - done;
-    if (start > 0) g *= 1 + rest / start;
-    const r = g - 1;
-    rets.push([d, r]);
-    idx *= 1 + r; peak = Math.max(peak, idx); maxDD = Math.min(maxDD, idx / peak - 1);
-    const last = i === days.length - 1, T = last ? now : dayEndT(d);
-    const bv = {};
-    for (const b of BENCH) { const px = last && !b.coin.includes(':') ? hlPerpPx(b.coin)?.px ?? pxAt('bench|' + b.k, T) : pxAt('bench|' + b.k, T); bv[b.k] = b0[b.k] && px ? round(100 * px / b0[b.k], 3) : null; }
-    pts.push({ t: T, d, fund: round(idx, 3), ...bv, TBILL: tbillIndex ? round(tbillIndex(T), 4) : null });
+  const keys = [...BENCH.map((b) => b.k), ...(tbillIndex ? ['TBILL'] : [])];
+  const pxOf = (k, t, last) => {
+    if (k === 'TBILL') return tbillIndex(t);
+    const b = BENCH.find((x) => x.k === k);
+    return (last && !b.coin.includes(':') ? hlPerpPx(b.coin)?.px : null) ?? pxAt('bench|' + k, t);
+  };
+  const sameCapital = (k, T, last) => {
+    let usd = 0;
+    for (const f of flows) { if (f.t > T) continue; const p0 = pxOf(k, f.t, false), p1 = pxOf(k, T, last); if (!p0 || !p1) return null; usd += f.usd * (p1 / p0 - 1); }
+    return round(usd, 2);
+  };
+  const pts = [{ t: DAY0, fund: 0, cap: 0, ...Object.fromEntries(keys.map((k) => [k, 0])) }];
+  dayEnds.forEach((e, i) => {
+    const last = i === dayEnds.length - 1;
+    pts.push({ t: e.t, d: e.d, fund: round(e.end - aportesUntil(e.t), 2), cap: round(aportesUntil(e.t), 2), ...Object.fromEntries(keys.map((k) => [k, sameCapital(k, e.t, last)])) });
   });
-  const lastPt = pts[pts.length - 1];
-  const chain = (list) => (list.reduce((a, [, r]) => a * (1 + r), 1) - 1) * 100;
-  const byPnl = days.map((d) => ({ d, usd: dailyBreak[d].total, pct: (rets.find(([x]) => x === d)?.[1] || 0) * 100 }));
-  const best = byPnl.reduce((a, x) => (!a || x.usd > a.usd ? x : a), null), worst = byPnl.reduce((a, x) => (!a || x.usd < a.usd ? x : a), null);
-  const keys = [...BENCH.map((b) => b.k), 'TBILL'];
-  const twr = round(lastPt.fund - 100, 3);
-  const tb = lastPt.TBILL != null ? round(lastPt.TBILL - 100, 3) : null;
+  const pct = (usd, base) => (base > 0 && usd != null ? round(usd / base * 100, 3) : null);
+  const period = (n) => {
+    const w = dayEnds.slice(-n); if (!w.length) return null;
+    const fl = w.reduce((a, e) => a + e.flows, 0), usd = w[w.length - 1].end - w[0].start - fl, base = w[0].start + fl;
+    return { usd: round(usd, 2), base: round(base, 2), pct: pct(usd, base), desde: w[0].d };
+  };
+  const L = pts[pts.length - 1];
+  const bench = Object.fromEntries(keys.map((k) => [k, L[k] == null ? null : { usd: L[k], pct: pct(L[k], APORTES) }]));
+  // worst fall of the result from its previous high, in dollars and over the capital invested at that moment
+  let peak = 0, maxDD = 0, maxDDusd = 0;
+  for (const p of pts) { peak = Math.max(peak, p.fund); const dd = p.fund - peak; if (dd < maxDDusd) { maxDDusd = dd; maxDD = p.cap > 0 ? dd / p.cap * 100 : 0; } }
+  const byDay = dayEnds.map((e) => ({ d: e.d, usd: dailyBreak[e.d].total, pct: pct(dailyBreak[e.d].total, e.start + e.flows) }));
+  const best = byDay.reduce((a, x) => (!a || x.usd > a.usd ? x : a), null), worst = byDay.reduce((a, x) => (!a || x.usd < a.usd ? x : a), null);
   return {
-    pts, twr, d7: round(chain(rets.slice(-7)), 3), maxDD: round(maxDD * 100, 2),
-    bench: Object.fromEntries(keys.map((k) => [k, lastPt[k] != null ? round(lastPt[k] - 100, 2) : null])),
-    umbral: tb != null ? { serie: state.tbill.series, tasa: state.tbill.rows[Object.keys(state.tbill.rows).sort().pop()], rinde: tb, exceso: round(twr - tb, 3) } : null,
-    best, worst, up: byPnl.filter((x) => x.usd > 0).length, down: byPnl.filter((x) => x.usd < 0).length,
+    pts, total: { usd: round(NAV - APORTES, 2), base: round(APORTES, 2), pct: pct(NAV - APORTES, APORTES) }, bench,
+    today: period(1), week: period(7), maxDD: round(maxDD, 2), maxDDusd: round(maxDDusd, 2),
+    umbral: bench.TBILL ? { serie: state.tbill.series, tasa: state.tbill.rows[Object.keys(state.tbill.rows).sort().pop()], ...bench.TBILL } : null,
+    best, worst, up: byDay.filter((x) => x.usd > 0).length, down: byDay.filter((x) => x.usd < 0).length,
   };
 })();
 const tokensTotal = positions.reduce((a, p) => a + p.total, 0);
@@ -701,8 +733,16 @@ const data = {
   const rows = closed.reduce((a, p) => a + p.net, 0);
   if (!near(rows, realized, 2)) findings.push({ id: 'perps-filas', level: 'aviso', msg: 'Las filas de perps cerradas no suman el PnL realizado.' });
   if (Math.abs(data.pnlSplit.otros) > Math.max(200, 0.01 * APORTES)) findings.push({ id: 'resultado-sin-clasificar', level: 'aviso', msg: 'Una parte grande del resultado no se explica por tokens ni perps.' });
-  const lastDay = dailyBreak[Object.keys(dailyBreak).sort().pop()];
-  if (lastDay && Math.abs(lastDay.ajuste || 0) > 25) findings.push({ id: 'ajuste-dia', level: 'aviso', msg: 'El desglose de hoy no cierra con el NAV (diferencia sin atribuir).' });
+  // the days must add up to the total result, and the chart must pass through every day end shown in the calendar
+  const sumDays = Object.values(dailyBreak).reduce((a, b) => a + b.total, 0);
+  if (!near(sumDays, NAV - APORTES, 1)) findings.push({ id: 'dias-no-suman', level: 'grave', msg: 'La suma de los días no da el resultado total.' });
+  const sAt = (t) => { let v = null; for (const [ts, y] of state.series) { if (ts <= t) v = y; else break; } return v; };
+  const offChart = dayEnds.filter((e, i) => i < dayEnds.length - 1 && !e.measured && state.series.some(([ts]) => ts === e.t) && !near(sAt(e.t), e.end, 1)).length;
+  if (offChart) findings.push({ id: 'grafico-vs-dias', level: 'aviso', msg: 'El gráfico del NAV no coincide con el cierre de algún día del calendario.' });
+  if (!near(perfOut.pts[perfOut.pts.length - 1].fund, NAV - APORTES, 1)) findings.push({ id: 'rendimiento', level: 'grave', msg: 'La curva de rendimiento no termina en el resultado total.' });
+  // a measured day whose attributed parts are far from what the NAV did: some move or price is probably missing
+  const tol = Math.max(150, 0.005 * NAV);
+  if (dayEnds.slice(-2).some((e) => Math.abs(dailyBreak[e.d].ajuste || 0) > tol)) findings.push({ id: 'ajuste-dia', level: 'aviso', msg: 'El desglose de un día reciente no cierra con lo que midió el NAV (diferencia sin atribuir).' });
   // a token that had a price and real value last run must not vanish from the NAV because its price feed failed
   const nowValued = new Set(H.map((h) => h.key));
   for (const [k, v] of Object.entries(state.valued || {})) if (v >= 50 && !nowValued.has(k) && holdings.some((h) => h.key === k && h.qty > 0)) findings.push({ id: `sin-precio:${TOK[k]?.net || '?'}`, level: 'grave', msg: `Un token con saldo se quedó sin precio en ${TOK[k]?.net || '?'}.` });
