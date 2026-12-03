@@ -2,6 +2,10 @@
 // ledger (deposits, withdrawals, sends) and the account value history.
 import { warn, log } from './http.mjs';
 import { HL, hlPost, reg, groupOf, hlSpotPx, hlPerpPx, PX } from './tokens.mjs';
+// Entry price shown for a closed row: the average cost of the units that were closed, as Hyperliquid books it (each
+// close is measured against the average entry at that moment). With adds and partial closes this differs from the
+// plain average of every buy; using it, (exit − entry) × size gives back the row's gross result.
+const basisOf = (pos) => { const exit = pos.outNtl / pos.outSz, per = pos.pnl / pos.outSz; return pos.side === 'short' ? exit + per : exit - per; };
 
 const VENUE = { '': 'Hyperliquid', xyz: 'trade[XYZ]', flx: 'Felix', vntl: 'Ventuals', hyna: 'Hyena', km: 'Kinetiq Markets', cash: 'Cash', abcd: 'ABCD', para: 'Para', mkts: 'Mkts', io: 'IO' };
 export const venueOf = (dex) => VENUE[dex || ''] || dex;
@@ -211,7 +215,7 @@ export function closedPositions(fills, funding, levSeen) {
     let pos = null;
     const finish = (t) => {
       const fund = funding.filter((x) => x.coin === coin && x.t >= pos.open && x.t <= t).reduce((a, x) => a + x.usdc, 0);
-      closed.push({ coin, name: coin.includes(':') ? coin.split(':')[1] : coin, venue: venueOf(coin.includes(':') ? coin.split(':')[0] : ''), side: pos.side, size: pos.maxSz, entry: pos.inNtl / pos.inSz, exit: pos.outNtl / pos.outSz, gross: pos.pnl, fees: pos.fee, funding: fund, net: pos.pnl - pos.fee + fund, open: pos.open, close: t, lev: levSeen[coin] ?? null, logo: `https://app.hyperliquid.xyz/coins/${coin}.svg` });
+      closed.push({ coin, name: coin.includes(':') ? coin.split(':')[1] : coin, venue: venueOf(coin.includes(':') ? coin.split(':')[0] : ''), side: pos.side, size: pos.maxSz, entry: basisOf(pos), exit: pos.outNtl / pos.outSz, gross: pos.pnl, fees: pos.fee, funding: fund, net: pos.pnl - pos.fee + fund, open: pos.open, close: t, lev: levSeen[coin] ?? null, logo: `https://app.hyperliquid.xyz/coins/${coin}.svg` });
       pos = null;
     };
     for (const f of list) {
@@ -239,7 +243,7 @@ export function closedPositions(fills, funding, levSeen) {
     // paid so far on the position), so the closed rows add up to the realized total
     if (pos && pos.outSz > 0) {
       const fund = funding.filter((x) => x.coin === coin && x.t >= pos.open).reduce((a, x) => a + x.usdc, 0);
-      closed.push({ coin, name: coin.includes(':') ? coin.split(':')[1] : coin, venue: venueOf(coin.includes(':') ? coin.split(':')[0] : ''), side: pos.side, size: pos.outSz, entry: pos.inNtl / pos.inSz, exit: pos.outNtl / pos.outSz, gross: pos.pnl, fees: pos.fee, funding: fund, net: pos.pnl - pos.fee + fund, open: pos.open, close: pos.lastOut, lev: levSeen[coin] ?? null, partial: true, logo: `https://app.hyperliquid.xyz/coins/${coin}.svg` });
+      closed.push({ coin, name: coin.includes(':') ? coin.split(':')[1] : coin, venue: venueOf(coin.includes(':') ? coin.split(':')[0] : ''), side: pos.side, size: pos.outSz, entry: basisOf(pos), exit: pos.outNtl / pos.outSz, gross: pos.pnl, fees: pos.fee, funding: fund, net: pos.pnl - pos.fee + fund, open: pos.open, close: pos.lastOut, lev: levSeen[coin] ?? null, partial: true, logo: `https://app.hyperliquid.xyz/coins/${coin}.svg` });
     }
     if (pos) openSince[coin] = { open: pos.open, realized: pos.pnl - (pos.outSz ? pos.fee * pos.outSz / (pos.inSz || 1) : 0), fees: pos.fee, partialPnl: pos.pnl };
   }
