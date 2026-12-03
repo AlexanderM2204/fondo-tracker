@@ -179,7 +179,9 @@ const usdOf = (legs, t) => legs.reduce((a, [k, q]) => a + q * (pxAt(k, t) || 0),
   const spam = new Set(Object.keys(TOK).filter((k) => !ours(k)));
   // held tokens with real value that get dropped are logged by symbol, so a missed purchase is easy to spot
   for (const h of H) if (spam.has(h.key) && h.val >= 50 && !events.some((e) => e.ins.some(([k]) => k === h.key)))
-    findings.push({ id: `token-sin-compra:${h.net}`, level: chainSources[h.net]?.complete === false || /none/.test(chainSources[h.net]?.source || '') ? 'aviso' : 'grave', msg: `Hay un token con saldo en ${h.net} sin ninguna transacción que explique cómo llegó (posible compra no leída).` });
+    // aviso, not grave: an airdropped or scam token whose transfer was not read looks the same and must never stop the
+    // page. A real purchase that was missed also leaves an exit nobody explains (salida-no-rastreada), which is grave.
+    findings.push({ id: `token-sin-compra:${h.net}`, level: 'aviso', msg: `Hay un token con saldo en ${h.net} sin ninguna transacción que explique cómo llegó (posible compra no leída).` });
   for (const h of H) if (spam.has(h.key) && h.val >= 50) log(`Descartado con saldo (sin compra registrada): ${TOK[h.key]?.sym} en ${h.net}`);
   for (let i = holdings.length - 1; i >= 0; i--) if (spam.has(holdings[i].key)) holdings.splice(i, 1);
   for (let i = H.length - 1; i >= 0; i--) if (spam.has(H[i].key)) H.splice(i, 1); // valued balances were built above
@@ -332,7 +334,14 @@ if (CAPITAL?.tramos?.length) {
 }
 // The PnL base is what reached the market (tranche minus on-ramp costs): getting the money in is a cost of doing
 // business, shown in the Capital tab but not counted against the fund's performance.
-const flows = tranches.filter((t) => t.estado === 'recibido').map((t) => ({ t: t.fecha, usd: t.invertido, net: 'Tron', wallet: null, label: t.nombre, tramo: t.n, inferred: false })).concat(events.filter((e) => (e.type === 'in' || e.type === 'out') && !e.internal && !e.income && !e.ignored && e.usd >= 1)
+// Everything that comes from the financiera, from BloFin or into the entry wallet (Tron) is capital, never profit:
+// if no tranche claimed it (a transfer outside a tranche's window, or below the threshold for an automatic tranche),
+// it still counts as a contribution on its own.
+const looseCapital = events.filter((e) => e.capital && !e.tranche && !e.ignored && (e.usd || 0) >= 1);
+if (looseCapital.length) log(`Capital fuera de un tramo: ${looseCapital.length} entradas (cuentan como aporte)`);
+const flows = tranches.filter((t) => t.estado === 'recibido').map((t) => ({ t: t.fecha, usd: t.invertido, net: 'Tron', wallet: null, label: t.nombre, tramo: t.n, inferred: false }))
+  .concat(looseCapital.map((e) => ({ t: e.t, usd: e.usd, net: e.net, wallet: e.wallet, label: e.capital === 'blofin' ? 'Aporte desde BloFin' : 'Aporte', inferred: false })))
+  .concat(events.filter((e) => (e.type === 'in' || e.type === 'out') && !e.internal && !e.income && !e.ignored && e.usd >= 1)
   .map((e) => ({ t: e.t, usd: e.type === 'in' ? e.usd : -e.usd, net: e.net, wallet: e.wallet, label: e.label, inferred: !!e.inferred }))
   .concat((AJUSTES.aportes || []).map((a) => ({ t: Date.parse(a.fecha), usd: +a.usd, net: a.red || 'Manual', wallet: null, label: a.nota || 'Ajuste manual', inferred: false }))))
   .sort((a, b) => a.t - b.t);

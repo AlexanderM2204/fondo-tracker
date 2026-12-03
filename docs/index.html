@@ -184,6 +184,12 @@ td a.ext{color:var(--fg-3);text-decoration:none;font-size:12px}
 .note-in b{color:var(--fg)}
 .story b{color:var(--fg);font-weight:600}
 .story .up b,.story b.up{color:var(--up)} .story .down b,.story b.down{color:var(--down)}
+.wk3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.wkcols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-top:14px}
+.wkcols .h{font-size:11px;color:var(--fg-3);text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px}
+.wkcols .brk:last-child{border-bottom:0}
+.wksum{margin-top:10px;font-size:12px;color:var(--fg-3);line-height:1.5}
+@media (max-width:700px){.wk3{grid-template-columns:1fr 1fr}.wk3 .stat:first-child{grid-column:1/-1}.wkcols{grid-template-columns:1fr;gap:10px}}
 .legend2{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px;font-size:12.5px;color:var(--fg-2)}
 .legend2 span{display:inline-flex;align-items:center;gap:6px}
 .legend2 i{width:14px;height:3px;border-radius:2px;display:inline-block}
@@ -310,7 +316,7 @@ body.noscroll{overflow:hidden}
   <section data-view="resumen" class="wrap" style="padding:0;gap:16px">
     <div id="alerts" style="display:flex;flex-direction:column;gap:8px"></div>
     <div class="kpis" id="kpis"></div>
-    <div class="panel"><div class="ph"><h2>Resumen de la semana</h2><span class="hint" id="storyHint"></span></div><div class="story" id="story"></div></div>
+    <div class="panel"><div class="ph"><h2>Semana</h2><span class="hint" id="storyHint"></span></div><div id="story"></div></div>
     <div class="grid2">
       <div class="panel">
         <div class="ph">
@@ -472,7 +478,7 @@ function renderKpis(){
   const d24=D.d24, d7=D.d7, ps=D.perpStats, perpPnl=ps.realized+ps.unreal;
   const k=[
     {cls:'hero',lbl:'NAV · valor del fondo',val:usd(NAV),sub:(()=>{const t=D.perf?.today; return t?`<span class="${cls(t.usd)}">${sgn(t.usd)} (${t.pct!=null?sgn(t.pct,2,'%'):'—'})</span> hoy`:''})()},
-    {lbl:'Resultado',val:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span>`,sub:(D.aportes>0?`${sgn(D.pnl/D.aportes*100,1,'%')} sobre ${usd(D.aportes)} invertidos`:'')+(D.pnlSplit?` · tokens <span class="${cls(D.pnlSplit.tokens)}">${sgn(D.pnlSplit.tokens)}</span> · perps <span class="${cls(D.pnlSplit.perps)}">${sgn(D.pnlSplit.perps)}</span>`:'')},
+    {lbl:'Rendimiento',val:D.aportes>0?`<span class="${cls(D.pnl)}">${sgn(D.pnl/D.aportes*100,1,'%')}</span>`:'—',sub:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span> sobre ${usd(D.aportes)} invertidos`+(D.pnlSplit?` · tokens <span class="${cls(D.pnlSplit.tokens)}">${sgn(D.pnlSplit.tokens)}</span> · perps <span class="${cls(D.pnlSplit.perps)}">${sgn(D.pnlSplit.perps)}</span>`:'')},
     (()=>{const b=D.perf?.bench?.SP500, tb=D.perf?.umbral; return {lbl:'Mismo capital en el S&P 500',val:b?`<span class="${cls(b.usd)}">${sgn(b.usd)}</span>`:'—',sub:b?`${sgn(b.pct,1,'%')}${tb?` · en bonos del Tesoro <span class="${cls(tb.usd)}">${sgn(tb.usd)}</span> (${sgn(tb.pct,2,'%')})`:''} · con las mismas fechas de entrada`:''}})(),
     {lbl:'Capital aportado',val:usd(D.capitalBruto??D.aportes),sub:D.capital?`${D.capital.tramos.filter(t=>t.estado==='recibido').length} de ${D.capital.tramos.length} tramos${D.costosEntrada>=1?` · costos de entrada <span class="muted">${sgn(-D.costosEntrada)}</span> · llegó al mercado ${usd(D.aportes)}`:''}`:''},
   ];
@@ -679,30 +685,37 @@ function renderRisk(){
   document.getElementById('risk').innerHTML=tiles.map(([l,v,s])=>`<div class="stat"><div class="lbl">${l}</div><div class="val num">${v}</div><div class="muted" style="font-size:11.5px;margin-top:3px">${s}</div></div>`).join('');
 }
 
-// ---------- the week in words
+// ---------- the week: result, its base, and what added and subtracted (the rows add up to the total)
 function renderStory(){
-  const B=D.dailyBreak||{}, days=Object.keys(B).sort(), last=days.slice(-7);
-  if(!last.length){document.getElementById('story').innerHTML='';return}
+  const el=document.getElementById('story'), B=D.dailyBreak||{}, days=Object.keys(B).sort(), last=days.slice(-7);
+  if(!last.length){el.innerHTML='';return}
   const tot=last.reduce((a,d)=>a+B[d].total,0);
   const c={};
-  for(const d of last){for(const [g,v] of Object.entries(B[d].tokens)) c[g]=(c[g]||0)+v; for(const [m,v] of Object.entries(B[d].perps.byMarket||{})) c['perp:'+m]=(c['perp:'+m]||0)+v; if(B[d].otros) c['__otros']=(c['__otros']||0)+B[d].otros;}
-  const label=k=>{if(k==='__otros') return 'puentes y comisiones'; if(k.startsWith('perp:')) return `perps de ${k.slice(5)}`; const p=(D.positions||[]).find(x=>x.g===k); return p?.name||k;};
+  for(const d of last){
+    for(const [g,v] of Object.entries(B[d].tokens)) c[g]=(c[g]||0)+v;
+    for(const [m,v] of Object.entries(B[d].perps.byMarket||{})) c['perp:'+m]=(c['perp:'+m]||0)+v;
+    if(B[d].otros) c.__otros=(c.__otros||0)+B[d].otros;
+    if(B[d].ajuste) c.__ajuste=(c.__ajuste||0)+B[d].ajuste;
+  }
+  const label=k=>{if(k==='__otros') return 'Puentes y comisiones'; if(k==='__ajuste') return 'Ajuste de valuación'; if(k.startsWith('perp:')) return `Perps de ${k.slice(5)}`; const p=(D.positions||[]).find(x=>x.g===k); return p?.name||k;};
   const items=Object.entries(c).filter(([,v])=>Math.abs(v)>=1);
-  const pos=items.filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]).slice(0,2), neg=items.filter(([,v])=>v<0).sort((a,b)=>a[1]-b[1]).slice(0,2);
-  const list=l=>l.map(([k,v])=>`${esc(label(k))} <b class="${cls(v)}">${sgn(v)}</b>`).join(' y ');
-  const today=B[days[days.length-1]];
-  const P=D.perf, R=D.risk;
-  const open=D.openPerps.map(p=>`${p.side} ${esc(p.name)} ${p.lev}x`);
-  const spotOpen=(D.positions||[]).filter(p=>p.status==='abierta'&&p.val>=50).length;
-  document.getElementById('storyHint').textContent=`${dt(Date.parse(last[0]+'T12:00:00Z'),{day:'numeric',month:'short'})} – hoy`;
-  const W=P?.week;
-  const best=pos.filter(([k])=>k!=='__otros'), worst=neg.filter(([k])=>k!=='__otros');
-  const nOpen=D.openPerps.length;
-  document.getElementById('story').innerHTML=
-   `<p>En los últimos 7 días el fondo ${tot>=0?'ganó':'perdió'} <b class="${cls(tot)}">${usd(Math.abs(tot))}</b>${W?.pct!=null?` (<b class="${cls(tot)}">${sgn(W.pct,1,'%')}</b> sobre ${usd(W.base)}: lo que valía al empezar la semana más lo que entró)`:''}.${best.length?` Lo que más sumó: ${list(best)}.`:''}${worst.length?` Lo que más restó: ${list(worst)}.`:''}</p>`+
-   (()=>{const tr=(D.capital?.tramos||[]).filter(t=>t.estado==='recibido'&&t.fecha&&dayOf(t.fecha)>=last[0]); return tr.length?`<p>Esta semana entró ${tr.map(t=>`el ${esc(t.nombre)} (${usd(t.bruto)}; llegaron al mercado ${usd(t.invertido??t.neto)})`).join(' y ')}. Es capital nuevo: no suma al resultado, y su costo de entrada tampoco resta.</p>`:''})()+
-   (P?.total?`<p>Desde el inicio el resultado es <b class="${cls(P.total.usd)}">${sgn(P.total.usd)}</b> (<b class="${cls(P.total.usd)}">${sgn(P.total.pct,1,'%')}</b> sobre los ${usd(P.total.base)} que llegaron al mercado).${P.bench?.SP500?` El mismo capital, entrando en las mismas fechas, habría hecho ${sgn(P.bench.SP500.usd)} (${sgn(P.bench.SP500.pct,1,'%')}) en el S&P 500${P.umbral?` y ${sgn(P.umbral.usd)} (${sgn(P.umbral.pct,2,'%')}) en bonos del Tesoro`:''}.`:''}</p>`:'')+
-   `<p>Hoy: ${R?`${fmt(R.cashPct,0)}% en stablecoins`:'—'}${nOpen?` y ${nOpen===1?'1 posición abierta':nOpen+' posiciones abiertas'} en perps (${D.openPerps.map(p=>esc(p.name)).join(', ')})`:''}.</p>`;
+  const pos=items.filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]).slice(0,3), neg=items.filter(([,v])=>v<0).sort((a,b)=>a[1]-b[1]).slice(0,3);
+  const rest=tot-[...pos,...neg].reduce((a,[,v])=>a+v,0);
+  const R=Math.abs(rest)>=1?[['__resto',rest]]:[];
+  const colP=[...pos,...R.filter(([,v])=>v>0)], colN=[...neg,...R.filter(([,v])=>v<0)];
+  const row=([k,v])=>`<div class="brk"><span${k==='__resto'?' class="muted"':''}>${k==='__resto'?'Resto':esc(label(k))}</span><span class="num ${cls(v)}">${sgn(v)}</span></div>`;
+  const W=D.perf?.week, wkFlows=(D.flows||[]).filter(f=>dayOf(f.t)>=last[0]), inW=wkFlows.reduce((a,f)=>a+f.usd,0);
+  const tr=(D.capital?.tramos||[]).filter(t=>t.estado==='recibido'&&t.fecha&&dayOf(t.fecha)>=last[0]);
+  const from=dt(Date.parse(last[0]+'T12:00:00Z'),{day:'numeric',month:'short'});
+  document.getElementById('storyHint').textContent=`${from} – hoy`;
+  const eq=[...colP,...colN].map(([,v],i)=>(i?(v<0?' − ':' + '):(v<0?'−':'+'))+fmt(Math.abs(v),0)).join('')+` = ${sgn(tot)}`;
+  el.innerHTML=`<div class="wk3">
+    <div class="stat"><div class="lbl">Resultado</div><div class="val num ${cls(tot)}">${sgn(tot)}</div></div>
+    <div class="stat"><div class="lbl">Rendimiento</div><div class="val num ${cls(tot)}">${W?.pct!=null?sgn(W.pct,1,'%'):'—'}</div><div class="muted" style="font-size:11.5px;margin-top:3px">${W?`sobre ${usd(W.base)}`:''}</div></div>
+    <div class="stat"><div class="lbl">Capital nuevo</div><div class="val num">${inW>=1?sgn(inW):'—'}</div><div class="muted" style="font-size:11.5px;margin-top:3px">${tr.length?`${tr.map(t=>esc(t.nombre)).join(', ')} · no es resultado`:inW>=1?'no es resultado':'no entró capital'}</div></div>
+  </div>
+  <div class="wkcols"><div><div class="h">Sumó</div>${colP.length?colP.map(row).join(''):'<div class="muted" style="font-size:13px;padding:9px 0">—</div>'}</div><div><div class="h">Restó</div>${colN.length?colN.map(row).join(''):'<div class="muted" style="font-size:13px;padding:9px 0">—</div>'}</div></div>
+  <div class="wksum num">${eq}${W?` · base: valor al empezar el ${from} (${fmt(W.base-inW,0)})${inW>=1?` + capital nuevo (${fmt(inW,0)})`:''}`:''}</div>`;
 }
 
 // ---------- capital: tranches, entry costs and the route of the money
