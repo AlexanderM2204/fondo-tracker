@@ -359,7 +359,25 @@ const realized = perpClosedPnl - perpFees + fundingTotal;
 const now = Date.now();
 const navNow = round(NAV, 2);
 state.hourly = state.hourly.filter(([t]) => t > state.startMs);
-if (NAV > 0) { const last = state.hourly[state.hourly.length - 1]; if (!last || now - last[0] > 40 * 60e3) state.hourly.push([now, navNow]); else last[1] = navNow; }
+// every run stores its own point at its real time (overwriting an older point's value kept its old timestamp, so a
+// tranche could show up in the NAV before it shows up in the contributions); points older than 48 h are thinned
+if (NAV > 0) {
+  state.hourly.push([now, navNow]);
+  const kept = [];
+  for (const p of state.hourly) { const prev = kept[kept.length - 1]; if (!prev || p[0] > now - 48 * 3600e3 || p[0] - prev[0] >= 40 * 60e3) kept.push(p); }
+  state.hourly = kept;
+}
+// one-time repair of points stored that way: a point whose value already includes a capital flow that only happened
+// after its timestamp is moved to just after that flow
+if (!state.seriesFix1) {
+  for (let i = 1; i < state.hourly.length; i++) {
+    const [t, v] = state.hourly[i], prev = state.hourly[i - 1][1];
+    const f = flows.find((x) => x.usd > 1000 && x.t > t && x.t - t <= 45 * 60e3);
+    if (f && v - prev > 0.8 * f.usd) state.hourly[i][0] = f.t + 1000;
+  }
+  state.hourly.sort((a, b) => a[0] - b[0]);
+  state.seriesFix1 = true;
+}
 {
   // reconstruct non-Hyperliquid balances backwards from today's, and value them with historical prices
   const curPos = {};
@@ -469,14 +487,27 @@ const perfOut = (() => {
   const days = Object.keys(dailyBreak).sort();
   const dayEndT = (d) => Date.parse(d + 'T03:00:00Z') + 864e5;
   const navEnd = (d) => { const T = dayEndT(d); let v = null; for (const [ts, y] of state.series) { if (ts <= T) v = y; else break; } return v; };
-  const inflowDay = (d) => flows.filter((f) => dayKey(f.t) === d && f.usd > 0).reduce((a, f) => a + f.usd, 0);
   const b0 = Object.fromEntries(BENCH.map((b) => [b.k, pxAt('bench|' + b.k, DAY0)]));
   const pts = [{ t: DAY0, fund: 100, ...Object.fromEntries(BENCH.map((b) => [b.k, 100])), TBILL: tbillIndex ? 100 : null }];
   let idx = 100, peak = 100, maxDD = 0;
   const rets = [];
+  // time-weighted return: a day with a capital flow is split at the moment of the flow, using the NAV just before it,
+  // so each part of the day is measured on the capital that was actually invested then
+  const navBefore = (t, lo) => { let v = null; for (const [ts, y] of state.series) { if (ts < t && ts >= lo) v = y; else if (ts >= t) break; } return v; };
   days.forEach((d, i) => {
-    const base = (i ? navEnd(days[i - 1]) || 0 : 0) + inflowDay(d);
-    const r = base > 0 ? dailyBreak[d].total / base : 0;
+    const prevEnd = i ? navEnd(days[i - 1]) || 0 : 0, dStart = dayEndT(d) - 864e5;
+    let start = prevEnd, done = 0, g = 1, lo = dStart;
+    for (const f of flows.filter((x) => dayKey(x.t) === d).sort((a, b) => a.t - b.t)) {
+      // only NAV points taken after the previous flow count; with none in between, nothing changed in that gap
+      const nb = navBefore(f.t, lo) ?? start;
+      lo = f.t + 1;
+      const seg = nb - start;
+      if (start > 0) g *= 1 + seg / start;
+      done += seg; start = nb + f.usd;
+    }
+    const rest = dailyBreak[d].total - done;
+    if (start > 0) g *= 1 + rest / start;
+    const r = g - 1;
     rets.push([d, r]);
     idx *= 1 + r; peak = Math.max(peak, idx); maxDD = Math.min(maxDD, idx / peak - 1);
     const last = i === days.length - 1, T = last ? now : dayEndT(d);
@@ -626,12 +657,13 @@ function capitalRoute() {
 // ------------------------------------------------------------------ output
 const byBlock = { stocks: 0, crypto: 0, perps: perpTotal, cash: 0 };
 for (const t of tokens) byBlock[t.block] = (byBlock[t.block] || 0) + t.val;
-const winners = closed.filter((p) => p.net > 0).length;
+const fullClosed = closed.filter((p) => !p.partial); // partial closes of a still-open position are not a finished trade
+const winners = fullClosed.filter((p) => p.net > 0).length;
 const data = {
   v: 2, updatedAt: now, day0: state.day0,
   nav: NAV, byBlock, aportes: APORTES, pnl: NAV - APORTES,
   d24: perf(864e5), d7: perf(7 * 864e5),
-  perpStats: { realized, unreal, fees: perpFees, funding: fundingTotal, closedPnl: perpClosedPnl, wins: winners, closedCount: closed.length },
+  perpStats: { realized, unreal, fees: perpFees, funding: fundingTotal, closedPnl: perpClosedPnl, wins: winners, closedCount: fullClosed.length },
   pnlSplit: { perps: perpsTotal, tokens: tokensTotal, otros: NAV - APORTES - perpsTotal - tokensTotal },
   capitalBruto: tranches.filter((t) => t.estado === 'recibido').reduce((a, t) => a + t.bruto, 0) + flows.filter((f) => !f.tramo).reduce((a, f) => a + f.usd, 0),
   costosEntrada: tranches.reduce((a, t) => a + (t.costosEntrada || 0), 0),

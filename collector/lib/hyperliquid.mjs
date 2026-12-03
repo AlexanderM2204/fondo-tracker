@@ -228,12 +228,18 @@ export function closedPositions(fills, funding, levSeen) {
       const flips = after !== 0 && Math.sign(after) !== Math.sign(start);
       const closeSz = flips ? Math.abs(start) : f.sz;
       const share = closeSz / f.sz;
-      pos.outSz += closeSz; pos.outNtl += closeSz * f.px; pos.pnl += f.cpnl; pos.fee += f.fee * share;
+      pos.outSz += closeSz; pos.outNtl += closeSz * f.px; pos.pnl += f.cpnl; pos.fee += f.fee * share; pos.lastOut = f.t;
       if (after === 0) finish(f.t);
       else if (flips) {
         finish(f.t);
         pos = { side: after > 0 ? 'long' : 'short', open: f.t, inSz: Math.abs(after), inNtl: Math.abs(after) * f.px, outSz: 0, outNtl: 0, pnl: 0, fee: f.fee * (1 - share), maxSz: Math.abs(after) };
       }
+    }
+    // a position still open that was partly closed: its realized part is shown as its own row (with all fees and funding
+    // paid so far on the position), so the closed rows add up to the realized total
+    if (pos && pos.outSz > 0) {
+      const fund = funding.filter((x) => x.coin === coin && x.t >= pos.open).reduce((a, x) => a + x.usdc, 0);
+      closed.push({ coin, name: coin.includes(':') ? coin.split(':')[1] : coin, venue: venueOf(coin.includes(':') ? coin.split(':')[0] : ''), side: pos.side, size: pos.outSz, entry: pos.inNtl / pos.inSz, exit: pos.outNtl / pos.outSz, gross: pos.pnl, fees: pos.fee, funding: fund, net: pos.pnl - pos.fee + fund, open: pos.open, close: pos.lastOut, lev: levSeen[coin] ?? null, partial: true, logo: `https://app.hyperliquid.xyz/coins/${coin}.svg` });
     }
     if (pos) openSince[coin] = { open: pos.open, realized: pos.pnl - (pos.outSz ? pos.fee * pos.outSz / (pos.inSz || 1) : 0), fees: pos.fee, partialPnl: pos.pnl };
   }
