@@ -719,6 +719,16 @@ const data = {
 // If any balance could not be read, the NAV would be incomplete: do not publish this run (the page keeps the last good
 // data; the next run, 10 minutes later, tries again).
 const balanceFail = warnings.filter((w) => /^(Hyperliquid (precios|cuenta|spot|staking|vaults|perpDexs)|[A-Za-z ]+ saldo nativo:|[A-Za-z ]+ tokens: |Solana (saldo|tokens)|Tron saldos)/.test(w));
+// The published page itself: a run can look green while GitHub Pages fails to publish. If the live data.json is more
+// than an hour old, something is keeping the page from updating (failed deploys, or runs held by a grave check).
+if (process.env.GITHUB_REPOSITORY) {
+  const [owner, repo] = process.env.GITHUB_REPOSITORY.split('/');
+  try {
+    const r = await fetch(`https://${owner.toLowerCase()}.github.io/${repo}/data.json`, { method: 'HEAD', signal: AbortSignal.timeout(15000) });
+    const lm = Date.parse(r.headers.get('last-modified') || '');
+    if (r.ok && lm && now - lm > 3600e3) findings.push({ id: 'pagina-desactualizada', level: 'aviso', msg: 'La página publicada no se actualiza hace más de una hora.' });
+  } catch { /* the page could not be reached from here: not a finding by itself */ }
+}
 if (balanceFail.length) findings.push({ id: 'lectura-saldos', level: 'grave', notifyAfter: 6, msg: 'No se pudieron leer algunos saldos (se avisa si sigue así una hora).' });
 // A network whose balances could not be read looks as if tokens vanished or appeared: those per-network findings are
 // a consequence of the failed read (already reported as lectura-saldos), not separate problems. Same id twice = once.
