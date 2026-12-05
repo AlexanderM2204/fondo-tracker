@@ -1,0 +1,19 @@
+{
+ "lastRun": 1796499136275,
+ "checks": {
+  "perps-fila-inconsistente": {
+   "level": "aviso",
+   "since": 1796435037702,
+   "count": 126,
+   "lastNotified": 1796478819974,
+   "msg": "Una posición cerrada muestra entrada, salida y tamaño que no dan su resultado."
+  },
+  "ajuste-dia": {
+   "level": "aviso",
+   "since": 1796353349799,
+   "count": 281,
+   "lastNotified": 1796485652533,
+   "msg": "El desglose de un día reciente no cierra con lo que midió el NAV (diferencia sin atribuir)."
+  }
+ }
+}
