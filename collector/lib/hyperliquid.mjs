@@ -4,7 +4,9 @@ import { warn, log } from './http.mjs';
 import { HL, hlPost, reg, groupOf, hlSpotPx, hlPerpPx, PX } from './tokens.mjs';
 // Entry price shown for a closed row: the average cost of the units that were closed, as Hyperliquid books it (each
 // close is measured against the average entry at that moment). With adds and partial closes this differs from the
-// plain average of every buy; using it, (exit − entry) × size gives back the row's gross result.
+// plain average of every buy; using it, (exit − entry) × size gives back the row's gross result. The row's size is
+// every unit that was closed (with adds and partial closes this can exceed the largest the position ever was, which is
+// kept as maxSize and used for the margin).
 const basisOf = (pos) => { const exit = pos.outNtl / pos.outSz, per = pos.pnl / pos.outSz; return pos.side === 'short' ? exit + per : exit - per; };
 
 const VENUE = { '': 'Hyperliquid', xyz: 'trade[XYZ]', flx: 'Felix', vntl: 'Ventuals', hyna: 'Hyena', km: 'Kinetiq Markets', cash: 'Cash', abcd: 'ABCD', para: 'Para', mkts: 'Mkts', io: 'IO' };
@@ -215,7 +217,7 @@ export function closedPositions(fills, funding, levSeen) {
     let pos = null;
     const finish = (t) => {
       const fund = funding.filter((x) => x.coin === coin && x.t >= pos.open && x.t <= t).reduce((a, x) => a + x.usdc, 0);
-      closed.push({ coin, name: coin.includes(':') ? coin.split(':')[1] : coin, venue: venueOf(coin.includes(':') ? coin.split(':')[0] : ''), side: pos.side, size: pos.maxSz, entry: basisOf(pos), exit: pos.outNtl / pos.outSz, gross: pos.pnl, fees: pos.fee, funding: fund, net: pos.pnl - pos.fee + fund, open: pos.open, close: t, lev: levSeen[coin] ?? null, logo: `https://app.hyperliquid.xyz/coins/${coin}.svg` });
+      closed.push({ coin, name: coin.includes(':') ? coin.split(':')[1] : coin, venue: venueOf(coin.includes(':') ? coin.split(':')[0] : ''), side: pos.side, size: pos.outSz, maxSize: pos.maxSz, entry: basisOf(pos), exit: pos.outNtl / pos.outSz, gross: pos.pnl, fees: pos.fee, funding: fund, net: pos.pnl - pos.fee + fund, open: pos.open, close: t, lev: levSeen[coin] ?? null, logo: `https://app.hyperliquid.xyz/coins/${coin}.svg` });
       pos = null;
     };
     for (const f of list) {

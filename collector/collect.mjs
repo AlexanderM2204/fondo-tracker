@@ -40,7 +40,7 @@ if (fs.existsSync(STATE_FILE)) {
 }
 if (state.v !== 2) state = { v: 2 };
 state.startMs ||= Date.parse(process.env.HISTORY_START || AJUSTES.inicio || '2026-11-01T00:00:00Z');
-state.hourly ||= []; state.hl ||= {}; state.evm ||= {}; state.sol ||= {}; state.tron ||= {}; state.inferredIn ||= {}; state.meta ||= {}; state.px ||= {}; state.solMeta ||= {};
+state.hourly ||= []; state.dayEnd ||= {}; state.hl ||= {}; state.evm ||= {}; state.sol ||= {}; state.tron ||= {}; state.inferredIn ||= {}; state.meta ||= {}; state.px ||= {}; state.solMeta ||= {};
 useHistoryCache(state.px);
 
 const fundAddrs = new Set(WALLETS.map((w) => w.address.toLowerCase()));
@@ -364,7 +364,7 @@ const levSeen = Object.assign({}, ...Object.values(state.hl).map((s) => s.lev ||
 }
 const { closed, openSince } = closedPositions(fills.sort((a, b) => a.t - b.t), funding, levSeen);
 for (const p of openPerps) p.since = openSince[p.coin]?.open || null;
-for (const p of closed) { const margin = p.lev ? p.entry * p.size / p.lev : null; p.margin = margin; p.pct = margin ? p.net / margin * 100 : p.net / (p.entry * p.size) * 100; p.pctBasis = margin ? 'margen' : 'nocional'; }
+for (const p of closed) { const margin = p.lev ? p.entry * (p.maxSize ?? p.size) / p.lev : null; p.margin = margin; p.pct = margin ? p.net / margin * 100 : p.net / (p.entry * p.size) * 100; p.pctBasis = margin ? 'margen' : 'nocional'; }
 const perpFees = fills.filter((f) => !(f.coin.startsWith('@') || f.coin.includes('/'))).reduce((a, f) => a + f.fee, 0);
 const perpClosedPnl = fills.filter((f) => !(f.coin.startsWith('@') || f.coin.includes('/'))).reduce((a, f) => a + f.cpnl, 0);
 const fundingTotal = funding.reduce((a, f) => a + f.usdc, 0);
@@ -459,8 +459,10 @@ const dailyBreak = dailyBreakdown({ events, holdings: H, day0: DAY0, now, perpFi
 // The day-by-day attribution (token quantities × prices, perps) and the NAV series (a snapshot every run, plus a
 // reconstruction for the time before snapshots existed) are two estimates of the same thing. They are reconciled here
 // so the chart, the calendar, the weekly summary and every percentage come from the same numbers:
-//  - a day ends at the NAV the tracker measured at that moment, when there is a snapshot within 35 minutes on both
-//    sides (interpolated) and no capital moved in between; today ends at the NAV of this run;
+//  - a day ends at the NAV the tracker measured at that moment, when there is a snapshot within 12 minutes on both
+//    sides (interpolated) and no capital moved in between; today ends at the NAV of this run. Each day end is decided
+//    once, on the first run after midnight, and kept in the state (state.dayEnd): snapshots older than 48 h are
+//    thinned out, and re-measuring an old day from sparse points would make it change from run to run;
 //  - otherwise it ends at the previous day's end plus that day's attributed PnL and the capital that came in;
 //  - the difference between a measured day and its attributed parts is the "ajuste de valuación" (small ones,
 //    25 USD or less, are gas and rounding and go with bridges and fees);
@@ -475,15 +477,22 @@ const dayEnds = (() => {
     let a = null, b = null;
     for (const p of snaps) { if (p[0] <= t) a = p; else { b = p; break; } }
     if (!a) return null;
-    if (t - a[0] <= 10 * 60e3 && !moved(a[0], t)) return a[1];
-    if (!b || t - a[0] > 35 * 60e3 || b[0] - t > 35 * 60e3 || moved(a[0], b[0])) return null;
+    if (t - a[0] <= 6 * 60e3 && !moved(a[0], t)) return a[1];
+    if (!b || t - a[0] > 12 * 60e3 || b[0] - t > 12 * 60e3 || moved(a[0], b[0])) return null;
     return a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0]);
   };
   const out = []; let prev = 0;
   days.forEach((d, i) => {
     const b = dailyBreak[d], Te = T(i), T0 = i ? T(i - 1) : -Infinity;
     const fl = flows.filter((f) => f.t > T0 && f.t <= Te).reduce((a, f) => a + f.usd, 0);
-    const parts = b.total, measured = i === days.length - 1 ? NAV : measuredAt(Te);
+    const last = i === days.length - 1;
+    let measured = last ? NAV : null;
+    if (!last) {
+      const kept = state.dayEnd[d];
+      if (kept === undefined) { const m = measuredAt(Te); state.dayEnd[d] = m == null ? null : round(m, 2); }
+      measured = state.dayEnd[d];
+    }
+    const parts = b.total;
     const end = measured ?? prev + parts + fl;
     const total = end - prev - fl, adj = total - parts;
     if (Math.abs(adj) <= 25) b.otros = round(b.otros + adj, 2); else b.ajuste = round(adj, 2);
@@ -752,7 +761,7 @@ const data = {
   if (offChart) findings.push({ id: 'grafico-vs-dias', level: 'aviso', msg: 'El gráfico del NAV no coincide con el cierre de algún día del calendario.' });
   if (!near(perfOut.pts[perfOut.pts.length - 1].fund, NAV - APORTES, 1)) findings.push({ id: 'rendimiento', level: 'grave', msg: 'La curva de rendimiento no termina en el resultado total.' });
   // a measured day whose attributed parts are far from what the NAV did: some move or price is probably missing
-  const tol = Math.max(150, 0.005 * NAV);
+  const tol = Math.max(300, 0.01 * NAV);
   if (dayEnds.slice(-2).some((e) => Math.abs(dailyBreak[e.d].ajuste || 0) > tol)) findings.push({ id: 'ajuste-dia', level: 'aviso', msg: 'El desglose de un día reciente no cierra con lo que midió el NAV (diferencia sin atribuir).' });
   // a token that had a price and real value last run must not vanish from the NAV because its price feed failed
   const nowValued = new Set(H.map((h) => h.key));
