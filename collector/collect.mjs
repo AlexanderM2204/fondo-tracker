@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import { encryptJSON, decryptJSON } from './crypto.mjs';
 import { log, warn, warnings, dayKey, round, requestCount, timed, timings, rateLimited } from './lib/http.mjs';
-import { TOK, PX, HL, reg, loadHyperliquidMarkets, hlPerpPx, hlSpotPx, useHistoryCache, ensureHistory, pxAt, hasHistory, isStableGroup, jupiterPrices } from './lib/tokens.mjs';
+import { TOK, PX, HL, reg, loadHyperliquidMarkets, hlPerpPx, hlSpotPx, useHistoryCache, useLiveCache, ensureHistory, pxAt, hasHistory, isStableGroup, jupiterPrices, gtTopPool } from './lib/tokens.mjs';
 import { hyperliquidWallet, closedPositions, hlTokenKey } from './lib/hyperliquid.mjs';
 import { CHAINS, EXPLORERS, evmBalances, evmHistory } from './lib/evm.mjs';
 import { solanaWallet, solKey, SOL_MINT } from './lib/solana.mjs';
@@ -40,8 +40,12 @@ if (fs.existsSync(STATE_FILE)) {
 }
 if (state.v !== 2) state = { v: 2 };
 state.startMs ||= Date.parse(process.env.HISTORY_START || AJUSTES.inicio || '2026-11-01T00:00:00Z');
-state.hourly ||= []; state.dayEnd ||= {}; state.hl ||= {}; state.evm ||= {}; state.sol ||= {}; state.tron ||= {}; state.inferredIn ||= {}; state.meta ||= {}; state.px ||= {}; state.solMeta ||= {};
+state.hourly ||= []; state.dayEnd ||= {}; state.hl ||= {}; state.evm ||= {}; state.sol ||= {}; state.tron ||= {}; state.inferredIn ||= {}; state.meta ||= {}; state.px ||= {}; state.solMeta ||= {}; state.pxLive ||= {}; state.solPool ||= {};
+// hourly candles used to be stored at their opening time with their closing price (an hour ahead of the time they
+// were stored at); from 2026-12-06 they are stored at their closing time. One-time shift of what is cached.
+if (!state.pxCloseTime) { for (const pts of Object.values(state.px)) for (const p of pts) p[0] += 3600e3; state.pxCloseTime = true; }
 useHistoryCache(state.px);
+useLiveCache(state.pxLive);
 
 const fundAddrs = new Set(WALLETS.map((w) => w.address.toLowerCase()));
 const evmWallets = WALLETS.filter((w) => w.type === 'evm');
@@ -141,6 +145,16 @@ const keysNeeded = new Set([...H.map((h) => h.key), ...events.flatMap((e) => [..
 // appears that has no history yet. In between, the cached series are used (current prices are always live).
 {
   const stale = !state.lastPriceHistory || Date.now() - state.lastPriceHistory > 55 * 60e3 || process.env.FORCE_PRICE_HISTORY;
+  // Solana tokens have no Hyperliquid market: their history comes from their most liquid GeckoTerminal pool
+  // (looked up once; a token with no pool yet is looked up again once a day)
+  for (const k of keysNeeded) {
+    const t = TOK[k];
+    if (!t || t.net !== 'Solana' || !t.mint || t.native || t.pool || isStableGroup(t.group) || hasHistory(k)) continue;
+    const c = state.solPool[t.mint];
+    if (c?.a) { t.pool = c.a; continue; }
+    if (c && Date.now() - c.t < 864e5) continue;
+    try { const a = await gtTopPool('solana', t.mint); state.solPool[t.mint] = { a, t: Date.now() }; if (a) { t.pool = a; state.noHistory = (state.noHistory || []).filter((x) => x !== k); } } catch (e) { warn(`Pool de ${t.sym}: ${e.message}`); }
+  }
   const missing = [...keysNeeded].filter((k) => !hasHistory(k) && TOK[k]);
   const todo = stale ? [...keysNeeded] : missing.filter((k) => !(state.noHistory || []).includes(k));
   await timed(stale ? 'Precios históricos' : 'Precios históricos (solo nuevos)', async () => { for (const k of todo) { try { await ensureHistory(k, histFrom); } catch (e) { warn(`Precio histórico ${TOK[k]?.sym}: ${e.message}`); } } });
@@ -374,6 +388,22 @@ const realized = perpClosedPnl - perpFees + fundingTotal;
 // ------------------------------------------------------------------ NAV history
 const now = Date.now();
 const navNow = round(NAV, 2);
+// live prices of this run (the ones this NAV point is made of), so the split of each day by asset uses the same
+// prices as the measured NAV. Kept: the last 48 h; older, only points within 15 minutes of a day end (Buenos Aires
+// midnight) or of a fund movement, the only times they are looked up.
+{
+  const rec = (k, px) => { if (px > 0) (state.pxLive[k] ||= []).push([now, px]); };
+  for (const k of new Set(H.map((h) => h.key))) if (TOK[k] && !isStableGroup(TOK[k].group)) rec(k, PX[k]?.px);
+  for (const p of openPerps) rec('perp|' + p.coin, p.mark);
+  const near = 15 * 60e3, D = 864e5;
+  const moves = [...events.map((e) => e.t), ...fills.map((f) => f.t)].filter(Boolean).sort((a, b) => a - b);
+  const nearMove = (t) => { let lo = 0, hi = moves.length; while (lo < hi) { const m = (lo + hi) >> 1; if (moves[m] < t) lo = m + 1; else hi = m; } return [moves[lo], moves[lo - 1]].some((x) => x != null && Math.abs(x - t) <= near); };
+  const nearDayEnd = (t) => { const m = (((t - 3 * 3600e3) % D) + D) % D; return m <= near || m >= D - near; };
+  for (const [k, pts] of Object.entries(state.pxLive)) {
+    const kept = pts.filter(([t]) => t > now - 48 * 3600e3 || nearDayEnd(t) || nearMove(t));
+    if (kept.length) state.pxLive[k] = kept; else delete state.pxLive[k];
+  }
+}
 state.hourly = state.hourly.filter(([t]) => t > state.startMs);
 // every run stores its own point at its real time (overwriting an older point's value kept its old timestamp, so a
 // tranche could show up in the NAV before it shows up in the contributions); points older than 48 h are thinned

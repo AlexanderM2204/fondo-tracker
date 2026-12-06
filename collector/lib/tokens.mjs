@@ -99,6 +99,12 @@ export function hlSpotPx(name) {
 // cache: state.px[key] = [[hourTs, px], ...] sorted. Points older than 35 days are thinned to one per day.
 let CACHE = {};
 export function useHistoryCache(obj) { CACHE = obj; }
+// Live prices recorded by every run (key -> [[t, px]]): the same prices the NAV snapshot of that run used. When one
+// exists within LIVE_WINDOW of the time asked, pxAt uses it, so the split of a day by asset is valued with exactly
+// the prices that measured the fund at the start and end of the day.
+let LIVE = {};
+export function useLiveCache(obj) { LIVE = obj; }
+const LIVE_WINDOW = 12 * 60e3;
 const HOUR = 3600e3;
 
 async function hlCandles(coin, from, to) {
@@ -108,7 +114,7 @@ async function hlCandles(coin, from, to) {
     const end = Math.min(to, start + 4900 * HOUR);
     try {
       const c = await hlPost({ type: 'candleSnapshot', req: { coin, interval: '1h', startTime: start, endTime: end } });
-      for (const k of c || []) out.push([k.t, parseFloat(k.c)]);
+      for (const k of c || []) out.push([k.t + HOUR, parseFloat(k.c)]); // close price, at the close time
     } catch (e) { warn(`Precio histórico ${coin}: ${e.message}`); break; }
     start = end + 1;
   }
@@ -122,7 +128,7 @@ async function gtOhlcv(net, pool, token, from, to) {
     try {
       const r = await getJSON(`https://api.geckoterminal.com/api/v2/networks/${net}/pools/${pool}/ohlcv/hour?aggregate=1&limit=1000&currency=usd&token=${token}&before_timestamp=${before}`);
       const list = r?.data?.attributes?.ohlcv_list || [];
-      for (const k of list) out.push([k[0] * 1000, k[4]]);
+      for (const k of list) out.push([k[0] * 1000 + HOUR, k[4]]); // close price, at the close time
       if (list.length < 1000) break;
       before = Math.min(...list.map((k) => k[0]));
       if (before * 1000 < from) break;
@@ -169,6 +175,13 @@ const missingHist = new Set();
 export function pxAt(key, t) {
   const tk = TOK[key]; if (!tk) return null;
   if (isStableGroup(tk.group) && tk.stableOk !== false) return 1;
+  const lv = LIVE[key];
+  if (lv?.length) {
+    let lo = 0, hi = lv.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (lv[m][0] < t) lo = m + 1; else hi = m; }
+    const near = [lv[lo], lv[lo - 1]].filter(Boolean).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
+    if (near && Math.abs(near[0] - t) <= LIVE_WINDOW) return near[1];
+  }
   const pts = CACHE[key];
   if (pts?.length) {
     let lo = 0, hi = pts.length - 1;
@@ -182,6 +195,12 @@ export function pxAt(key, t) {
   const cur = PX[key]?.px;
   if (cur != null && !missingHist.has(key)) { missingHist.add(key); log(`Sin precio histórico para ${tk.sym}; se usa el actual`); }
   return cur ?? null;
+}
+// Top GeckoTerminal pool (by liquidity) of a token, for its price history. null when none has >= 5.000 USD.
+export async function gtTopPool(net, addr) {
+  const r = await getJSON(`https://api.geckoterminal.com/api/v2/networks/${net}/tokens/${addr}/pools?page=1`);
+  const best = (r?.data || []).map((p) => ({ a: p.attributes?.address, liq: parseFloat(p.attributes?.reserve_in_usd || 0) })).sort((x, y) => y.liq - x.liq)[0];
+  return best && best.liq >= 5000 ? best.a : null;
 }
 export const hasHistory = (key) => !!CACHE[key]?.length || isStableGroup(TOK[key]?.group);
 export { sleep };
