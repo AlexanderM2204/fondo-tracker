@@ -149,11 +149,11 @@ const keysNeeded = new Set([...H.map((h) => h.key), ...events.flatMap((e) => [..
   // (looked up once; a token with no pool yet is looked up again once a day)
   for (const k of keysNeeded) {
     const t = TOK[k];
-    if (!t || t.net !== 'Solana' || !t.mint || t.native || t.pool || isStableGroup(t.group) || hasHistory(k)) continue;
+    if (!t || t.net !== 'Solana' || !t.mint || t.native || t.pool || !PX[k]?.px || isStableGroup(t.group) || hasHistory(k)) continue; // priced tokens only (airdropped spam has no price)
     const c = state.solPool[t.mint];
     if (c?.a) { t.pool = c.a; continue; }
     if (c && Date.now() - c.t < 864e5) continue;
-    try { const a = await gtTopPool('solana', t.mint); state.solPool[t.mint] = { a, t: Date.now() }; if (a) { t.pool = a; state.noHistory = (state.noHistory || []).filter((x) => x !== k); } } catch (e) { warn(`Pool de ${t.sym}: ${e.message}`); }
+    try { const a = await gtTopPool('solana', t.mint); state.solPool[t.mint] = { a, t: Date.now() }; if (a) { t.pool = a; state.noHistory = (state.noHistory || []).filter((x) => x !== k); } } catch (e) { if (/404/.test(e.message)) state.solPool[t.mint] = { a: null, t: Date.now() }; else warn(`Pool de ${t.sym}: ${e.message}`); }
   }
   const missing = [...keysNeeded].filter((k) => !hasHistory(k) && TOK[k]);
   const todo = stale ? [...keysNeeded] : missing.filter((k) => !(state.noHistory || []).includes(k));
