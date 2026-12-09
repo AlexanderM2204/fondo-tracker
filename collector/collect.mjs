@@ -305,9 +305,11 @@ if (CAPITAL) {
 // Inflows from addresses that are not the fund's, BloFin, the financiera nor a matched bridge are not the fund's
 // business (dust sent to trick you into copying a lookalike address, unknown deposits). They are left out of
 // contributions and history; anything worth more than US$ 5 is listed in the data notes so Alex can say what it was.
+let unknownMax = 0; // largest unknown entry (only a sizable one is worth an email)
 for (const e of events) {
   if (e.type !== 'in' || e.internal || e.capital || e.ignored || e.forced || e.income || e.inferred || e.net === 'Hyperliquid') continue;
   e.ignored = true; e.unknown = true;
+  unknownMax = Math.max(unknownMax, e.usd || 0);
   if ((e.usd || 0) >= 5) warn(`Entrada desde una dirección desconocida en ${e.net}: ${round(e.usd, 2)} USD (${e.ins.map(([k, q]) => `${round(q, 4)} ${TOK[k]?.sym}`).join(', ')}). No se cuenta como aporte; avisá si fue tuya.`);
 }
 const tranches = [];
@@ -808,7 +810,8 @@ const data = {
     // only if the result keeps jumping run after run for an hour (notifyAfter applies to both levels)
     if (Math.abs(dPnl) > Math.max(500, 0.04 * NAV)) findings.push({ id: 'salto-resultado', notifyAfter: 6, level: activeRuns(prevAlerts, 'salto-resultado') >= 1 ? 'aviso' : 'grave', msg: 'El resultado cambió mucho desde la corrida anterior. Se retiene una corrida para confirmar que no es un error de lectura.' });
   }
-  if (warnings.some((w) => /dirección desconocida/.test(w))) findings.push({ id: 'entrada-desconocida', level: 'aviso', msg: 'Entró dinero desde una dirección que no es del fondo; no se cuenta hasta que se confirme.' });
+  // small ones (gas top-ups that come with a bridge, dust) stay in the data notes without an email
+  if (unknownMax >= 100) findings.push({ id: 'entrada-desconocida', level: 'aviso', msg: 'Entró dinero desde una dirección que no es del fondo; no se cuenta hasta que se confirme.' });
   if (warnings.some((w) => /Solana: no se pudo leer una transacción/.test(w))) findings.push({ id: 'solana-ilegible', level: 'aviso', msg: 'Hay transacciones de Solana que no se pudieron leer.' });
   if (warnings.some((w) => /suma de spot y perps difiere/.test(w))) findings.push({ id: 'hyperliquid-cuenta', level: 'aviso', msg: 'Los saldos de Hyperliquid no coinciden con el valor de cuenta que informa Hyperliquid.' });
 }
