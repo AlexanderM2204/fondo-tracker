@@ -9,7 +9,7 @@ export const CHAINS = [
   { net: 'Ethereum', id: 1, native: 'ETH', rpc: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'], bs: 'https://eth.blockscout.com', cg: 'ethereum', ds: 'ethereum', gt: 'eth', expl: 'https://etherscan.io' },
   { net: 'Base', id: 8453, native: 'ETH', rpc: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'], bs: 'https://base.blockscout.com', archive: 'https://mainnet.base.org', cg: 'base', ds: 'base', gt: 'base', expl: 'https://basescan.org' },
   { net: 'Arbitrum', id: 42161, native: 'ETH', rpc: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum-one-rpc.publicnode.com'], bs: 'https://arbitrum.blockscout.com', logs: { url: 'https://arb1.arbitrum.io/rpc', span: 30000 }, cg: 'arbitrum-one', ds: 'arbitrum', gt: 'arbitrum', expl: 'https://arbiscan.io' },
-  { net: 'BSC', id: 56, native: 'BNB', rpc: ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.bnbchain.org'], cg: 'binance-smart-chain', ds: 'bsc', gt: 'bsc', expl: 'https://bscscan.com' },
+  { net: 'BSC', id: 56, native: 'BNB', rpc: ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.bnbchain.org'], archive: 'https://bsc-mainnet.public.blastapi.io', cg: 'binance-smart-chain', ds: 'bsc', gt: 'bsc', expl: 'https://bscscan.com' },
   { net: 'Robinhood Chain', id: 4663, native: 'ETH', rpc: ['https://rpc.mainnet.chain.robinhood.com'], bs: 'https://robinhoodchain.blockscout.com', logs: { url: 'https://rpc.mainnet.chain.robinhood.com', span: 30000, maxCalls: 240 }, cg: 'robinhood', ds: 'robinhood', gt: 'robinhood', expl: 'https://robinhoodchain.blockscout.com' },
   { net: 'HyperEVM', id: 999, native: 'HYPE', rpc: ['https://rpc.hyperliquid.xyz/evm', 'https://hyperliquid-rpc.publicnode.com'], logs: { url: 'https://hyperliquid-rpc.publicnode.com', span: 50000 }, archive: 'https://hyperliquid-rpc.publicnode.com', cg: 'hyperevm', ds: 'hyperevm', gt: 'hyperevm', expl: 'https://hyperevmscan.io',
     extra: ['0x5555555555555555555555555555555555555555', '0xb88339cb7199b77e23db6e890353e22632ba630f', '0xb8ce59fc3717ada4c02eadf9682a9e934f625ebb', '0xfd739d4e423301ce9385c1fb8850539d657c296d'] },
@@ -102,6 +102,7 @@ export async function evmBalances(c, wallets, S, nativePxFn) {
   // never published with those tokens missing from the NAV.
   let code = null;
   try { code = await rpc(c.rpc, 'eth_getCode', [MULTICALL, 'latest']); } catch (e) { warn(`${c.net} tokens: no se pudo consultar Multicall3 (${e.message})`); }
+  const held = {}; // token addresses with a balance, per wallet (followed by the token walk in the next history read)
   for (const w of wallets) {
     try {
       const wei = big(await rpc(c.rpc, 'eth_getBalance', [w.address, 'latest']));
@@ -120,10 +121,12 @@ export async function evmBalances(c, wallets, S, nativePxFn) {
           const meta = known.get(addr) || S.tok?.[addr] || await tokenInfo(c, addr, S);
           const t = reg(`${c.net}|${addr}`, { net: c.net, addr, sym: meta.sym, name: meta.name, dec: meta.dec, group: groupOf(meta.sym), logoList: meta.logo, gtNet: c.gt, listed: known.has(addr) });
           rows.push({ key: t.key, wallet: w.id, net: c.net, qty: Number(v) / 10 ** (meta.dec ?? 18), raw: v.toString() });
+          (held[w.id] ||= []).push(addr);
         }
       } catch (e) { warn(`${c.net} tokens: ${e.message}`); }
     }
   }
+  if (code) S.held = held; // only when the token balances were actually read
   await priceKeys(c, rows.map((r) => r.key).filter((k) => !k.endsWith('|native')));
   return rows;
 }
@@ -187,6 +190,30 @@ export async function evmHistory(c, wallets, S, opts) {
     for (const w of wallets) { try { await nativeWalk(c, w, S, opts); } catch (e) { warn(`${c.net} movimientos nativos: ${e.message}`); complete = false; } }
   }
 
+  // Networks read only by the walk (no Blockscout, no Transfer-log source, e.g. Base): the walk finds every own
+  // transaction, but the tokens it moved are in its receipt. Without this, a swap ETH→token on Base showed the ETH
+  // leaving and never the token arriving (2026-12-09, POD).
+  if (c.archive && !c.logs && source !== 'blockscout') {
+    for (const [h, tx] of Object.entries(S.txs)) {
+      if (tx.rc || !me.has(tx.from)) continue;
+      try {
+        const rc = await rpc(c.archive, 'eth_getTransactionReceipt', [h]);
+        for (const l of rc?.logs || []) {
+          if (l.topics?.[0] !== TRANSFER || l.topics.length !== 3) continue;
+          const from = '0x' + l.topics[1].slice(26).toLowerCase(), to = '0x' + l.topics[2].slice(26).toLowerCase();
+          if (!me.has(from) && !me.has(to)) continue;
+          S.logs[`${h}|${l.logIndex}`] ||= { tx: h, block: parseInt(l.blockNumber, 16), t: tx.t, token: l.address.toLowerCase(), from, to, raw: big(l.data === '0x' ? '0x0' : l.data.slice(0, 66)).toString() };
+        }
+        tx.rc = true;
+      } catch (e) { warn(`${c.net} tokens de una transacción propia: ${e.message}`); complete = false; }
+    }
+    // Tokens that arrive (or leave) without a transaction signed by the wallet, e.g. a bridge or an intent filled by a
+    // solver (2026-12-09, DRV bridged from Elysium): each token the wallet holds (or held last run) is followed by its
+    // balance on the archive RPC. A change not explained by the transfers already read is located by binary search
+    // (the block where it happened), then that block's Transfer logs of the token give the transaction.
+    try { await tokenWalk(c, wallets, S, opts); } catch (e) { warn(`${c.net} saldos de tokens (historial): ${e.message}`); complete = false; }
+  }
+
   // timestamps and tx context for log-based transfers
   for (const l of Object.values(S.logs)) {
     if (!l.t) { try { l.t = await tsOf(c.logs?.url || c.rpc[0], l.block); } catch { continue; } }
@@ -238,6 +265,60 @@ async function blockscoutHistory(c, w, S) {
       S.inflows[id] = { wallet: w.id, t: Date.parse(it.timestamp), block: it.block_number, value: v, from: it.from?.hash?.toLowerCase(), tx: it.transaction_hash };
     });
   } catch (e) { warn(`${c.net} historial (Blockscout): ${e.message}`); }
+}
+
+async function tokenWalk(c, wallets, S, opts) {
+  const url = c.archive, ends = [...new Set([...(c.rpc || []), url])]; // getLogs with an address works on any of them
+  const mine = new Set(wallets.map((w) => w.address.toLowerCase()));
+  S.tokWalk ||= {};
+  const head = parseInt(await rpc(url, 'eth_blockNumber', []), 16);
+  let start = null;
+  const addLog = (l, block) => {
+    if (l.topics?.[0] !== TRANSFER || l.topics.length !== 3) return false;
+    const from = '0x' + l.topics[1].slice(26).toLowerCase(), to = '0x' + l.topics[2].slice(26).toLowerCase();
+    if (!mine.has(from) && !mine.has(to)) return false;
+    S.logs[`${l.transactionHash}|${l.logIndex}`] ||= { tx: l.transactionHash, block, token: l.address.toLowerCase(), from, to, raw: big(l.data === '0x' ? '0x0' : l.data.slice(0, 66)).toString() };
+    return true;
+  };
+  for (const w of wallets) {
+    const me = w.address.toLowerCase();
+    // tokens it holds (last balance read), held at the last walk, or that any transfer already read moved to it
+    const addrs = new Set([
+      ...(S.held?.[w.id] || []),
+      ...Object.entries(S.tokWalk).filter(([k, v]) => k.startsWith(w.id + '|') && v.raw !== '0').map(([k]) => k.split('|')[1]),
+      ...Object.values(S.logs).filter((l) => l.to === me && !l.byBalance).map((l) => l.token),
+    ]);
+    for (const addr of addrs) {
+      if (!historyTimeLeft()) return;
+      const id = `${w.id}|${addr}`;
+      const balOf = async (b) => big(await rpc(url, 'eth_call', [{ to: addr, data: '0x70a08231' + pad(me).slice(2) }, hex(b)]));
+      let st = S.tokWalk[id];
+      if (!st) { start ??= await blockAt(url, opts.startMs, head) - 1; st = { block: start, raw: (await balOf(start)).toString() }; }
+      const explained = (b) => Object.values(S.logs).reduce((a, l) => (l.token !== addr || l.block <= st.block || l.block > b ? a : a + (l.to === me ? BigInt(l.raw) : 0n) - (l.from === me ? BigInt(l.raw) : 0n)), 0n);
+      const gap = async (b) => (await balOf(b)) - BigInt(st.raw) - explained(b);
+      let lo = st.block, guard = 0, ok = true;
+      while ((await gap(head)) !== 0n && guard++ < 10) {
+        let hi = head; // gap(lo) == 0, gap(hi) != 0
+        while (hi - lo > 1) { const m = Math.floor((lo + hi) / 2); if ((await gap(m)) !== 0n) hi = m; else lo = m; }
+        // the transfer of this token in that block, then every transfer of that transaction touching the fund (the
+        // other side of a swap filled by a solver: the token that left)
+        let logs;
+        try { logs = await rpc(ends, 'eth_getLogs', [{ address: addr, fromBlock: hex(hi), toBlock: hex(hi), topics: [TRANSFER] }]); }
+        catch (e) { warn(`${c.net} movimiento de un token (bloque ${hi}): ${e.message}`); ok = false; break; } // retried next run
+        const txs = new Set();
+        for (const l of logs || []) if (addLog(l, hi)) txs.add(l.transactionHash);
+        for (const h of txs) {
+          try { const rc = await rpc(ends, 'eth_getTransactionReceipt', [h]); for (const l of rc?.logs || []) addLog(l, hi); } catch {}
+        }
+        const left = await gap(hi);
+        // a balance change without any Transfer (rebasing tokens, odd contracts): recorded by its block alone
+        if (left !== 0n) S.logs[`bal|${id}|${hi}`] = { tx: `bal-${c.net}-${hi}-${addr}`, block: hi, token: addr, from: left > 0n ? null : me, to: left > 0n ? me : null, raw: (left > 0n ? left : -left).toString(), byBalance: true };
+        lo = hi;
+      }
+      if (ok) S.tokWalk[id] = { block: head, raw: (await balOf(head)).toString() };
+      if (!S.tok[addr]) await tokenInfo(c, addr, S);
+    }
+  }
 }
 
 // Native-balance walk on an archive RPC. Finds every own transaction by nonce and every native inflow by balance.

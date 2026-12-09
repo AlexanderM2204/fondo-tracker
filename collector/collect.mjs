@@ -288,15 +288,18 @@ if (CAPITAL) {
 {
   const outs = events.filter((e) => e.type === 'out' && !e.ignored && !e.forced && e.usd >= 1).sort((a, b) => a.t - b.t);
   const ins = events.filter((e) => e.type === 'in' && !e.internal && !e.income && !e.ignored && !e.forced && e.usd >= 1).sort((a, b) => a.t - b.t);
-  for (const i of ins) {
-    let best = null;
-    for (const o of outs) {
-      if (o.matched || (o.net === i.net && o.wallet === i.wallet)) continue;
-      if (o.t > i.t + (i.inferred ? 6 * 3600e3 : 120e3) || o.t < i.t - 48 * 3600e3) continue; // the exit comes first (2 min tolerance; 6 h for inferred entries)
-      const diff = Math.abs(o.usd - i.usd), gap = Math.abs(i.t - o.t);
-      if (diff <= Math.max(3, 0.03 * o.usd) && (!best || gap < best.gap)) best = { o, diff, gap };
-    }
-    if (best) { best.o.matched = i.matched = true; best.o.internal = i.internal = true; i.pair = best.o.net; best.o.pair = i.net; i.pairOut = best.o; best.o.pairIn = i; }
+  // every candidate pair, closest in time first: two entries of similar value minutes apart each get the exit that
+  // really matches them (taking them in order of arrival gave the first one an exit meant for the second)
+  const cand = [];
+  for (const i of ins) for (const o of outs) {
+    if (o.net === i.net && o.wallet === i.wallet) continue;
+    if (o.t > i.t + (i.inferred ? 6 * 3600e3 : 120e3) || o.t < i.t - 48 * 3600e3) continue; // the exit comes first (2 min tolerance; 6 h for inferred entries)
+    if (Math.abs(o.usd - i.usd) <= Math.max(3, 0.03 * o.usd)) cand.push({ i, o, gap: Math.abs(i.t - o.t) });
+  }
+  cand.sort((x, y) => x.gap - y.gap);
+  for (const { i, o } of cand) {
+    if (i.matched || o.matched) continue;
+    o.matched = i.matched = true; o.internal = i.internal = true; i.pair = o.net; o.pair = i.net; i.pairOut = o; o.pairIn = i;
   }
 }
 // Inflows from addresses that are not the fund's, BloFin, the financiera nor a matched bridge are not the fund's
