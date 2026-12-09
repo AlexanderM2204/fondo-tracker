@@ -778,7 +778,8 @@ const data = {
   const netsTotal = Object.values(nets).reduce((a, n) => a + n.val, 0);
   if (!near(netsTotal, NAV, 1)) findings.push({ id: 'suma-redes', level: 'grave', msg: 'La suma de las redes no da el NAV.' });
   if (CAPITAL && tranches.length && !near(data.capitalBruto - data.costosEntrada, APORTES, 1)) findings.push({ id: 'capital', level: 'grave', msg: 'Capital aportado menos costos de entrada no da lo que llegó al mercado.' });
-  const rows = closed.reduce((a, p) => a + p.net, 0);
+  // realized = closed rows + what open positions without a partial-close row already paid (opening fees, funding)
+  const rows = closed.reduce((a, p) => a + p.net, 0) + Object.values(openSince).reduce((a, o) => a + (o.notInRows || 0), 0);
   if (!near(rows, realized, 2)) findings.push({ id: 'perps-filas', level: 'aviso', msg: 'Las filas de perps cerradas no suman el PnL realizado.' });
   if (Math.abs(data.pnlSplit.otros) > Math.max(200, 0.01 * APORTES)) findings.push({ id: 'resultado-sin-clasificar', level: 'aviso', msg: 'Una parte grande del resultado no se explica por tokens ni perps.' });
   // each closed perp row must explain itself: (exit − entry) × size = gross result
@@ -800,7 +801,9 @@ const data = {
   // sudden jump of the result between two runs (a glitch looks like this; a real move persists): hold once
   if (prevPoint && now - prevPoint[0] < 2 * 3600e3) {
     const dPnl = (NAV - APORTES) - (prevPoint[1] - aportesUntil(prevPoint[0]));
-    if (Math.abs(dPnl) > Math.max(500, 0.04 * NAV)) findings.push({ id: 'salto-resultado', level: activeRuns(prevAlerts, 'salto-resultado') >= 1 ? 'aviso' : 'grave', msg: 'El resultado cambió mucho desde la corrida anterior. Se retiene una corrida para confirmar que no es un error de lectura.' });
+    // it only holds one run (a glitch goes away, a real move is published on the next run), so it never emails by
+    // itself: notifyAfter 2 as grave, and as aviso it lasts at most one more run
+    if (Math.abs(dPnl) > Math.max(500, 0.04 * NAV)) findings.push({ id: 'salto-resultado', notifyAfter: 2, level: activeRuns(prevAlerts, 'salto-resultado') >= 1 ? 'aviso' : 'grave', msg: 'El resultado cambió mucho desde la corrida anterior. Se retiene una corrida para confirmar que no es un error de lectura.' });
   }
   if (warnings.some((w) => /dirección desconocida/.test(w))) findings.push({ id: 'entrada-desconocida', level: 'aviso', msg: 'Entró dinero desde una dirección que no es del fondo; no se cuenta hasta que se confirme.' });
   if (warnings.some((w) => /Solana: no se pudo leer una transacción/.test(w))) findings.push({ id: 'solana-ilegible', level: 'aviso', msg: 'Hay transacciones de Solana que no se pudieron leer.' });
@@ -824,9 +827,13 @@ if (balanceFail.length) findings.push({ id: 'lectura-saldos', level: 'grave', no
 // a consequence of the failed read (already reported as lectura-saldos), not separate problems. Same id twice = once.
 const failedNets = new Set(balanceFail.map((w) => [...new Set(Object.values(TOK).map((t) => t.net))].find((n) => n && w.startsWith(n + ' '))).filter(Boolean));
 const seen = new Set();
+// With a failed read the NAV is incomplete, so the checks that compare it (jump, day split, unclassified result)
+// only repeat the same problem (the internal checks, days vs total and the chart, still run).
+const fromNav = new Set(['salto-resultado', 'ajuste-dia', 'resultado-sin-clasificar']);
 const checked = findings.filter((f) => {
   const net = /^(token-sin-compra|salida-no-rastreada|entrada-no-rastreada|sin-precio):(.+)$/.exec(f.id)?.[2];
   if (net && failedNets.has(net)) return false;
+  if (balanceFail.length && fromNav.has(f.id)) return false;
   if (seen.has(f.id)) return false;
   seen.add(f.id); return true;
 });

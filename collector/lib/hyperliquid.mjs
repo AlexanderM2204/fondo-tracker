@@ -247,7 +247,12 @@ export function closedPositions(fills, funding, levSeen) {
       const fund = funding.filter((x) => x.coin === coin && x.t >= pos.open).reduce((a, x) => a + x.usdc, 0);
       closed.push({ coin, name: coin.includes(':') ? coin.split(':')[1] : coin, venue: venueOf(coin.includes(':') ? coin.split(':')[0] : ''), side: pos.side, size: pos.outSz, entry: basisOf(pos), exit: pos.outNtl / pos.outSz, gross: pos.pnl, fees: pos.fee, funding: fund, net: pos.pnl - pos.fee + fund, open: pos.open, close: pos.lastOut, lev: levSeen[coin] ?? null, partial: true, logo: `https://app.hyperliquid.xyz/coins/${coin}.svg` });
     }
-    if (pos) openSince[coin] = { open: pos.open, realized: pos.pnl - (pos.outSz ? pos.fee * pos.outSz / (pos.inSz || 1) : 0), fees: pos.fee, partialPnl: pos.pnl };
+    if (pos) {
+      // what an open position has already realized (opening fees, funding) and is not in any row yet: only when it
+      // has no partial-close row, which already carries all of it
+      const fund = funding.filter((x) => x.coin === coin && x.t >= pos.open).reduce((a, x) => a + x.usdc, 0);
+      openSince[coin] = { open: pos.open, realized: pos.pnl - (pos.outSz ? pos.fee * pos.outSz / (pos.inSz || 1) : 0), fees: pos.fee, partialPnl: pos.pnl, notInRows: pos.outSz > 0 ? 0 : pos.pnl - pos.fee + fund };
+    }
   }
   closed.sort((a, b) => b.close - a.close);
   return { closed, openSince };

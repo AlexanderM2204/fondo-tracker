@@ -97,14 +97,18 @@ export async function evmBalances(c, wallets, S, nativePxFn) {
   const addrs = [...universe];
   const nk = reg(nativeKey(c), { net: c.net, sym: c.native, name: c.native === 'ETH' ? 'Ether' : c.native === 'HYPE' ? 'Hyperliquid' : c.native, group: groupOf(c.native), native: true, dec: 18 });
   if (!PX[nk.key]) { const p = nativePxFn(c.native); if (p) PX[nk.key] = p; }
-  let code = '0x';
-  try { code = await rpc(c.rpc, 'eth_getCode', [MULTICALL, 'latest']); } catch {}
+  // Multicall3 reads every token balance in one call. If the RPC fails to answer whether it exists, the token
+  // balances of this network are unknown: reported as a failed read ("<net> tokens: …"), so the run is held,
+  // never published with those tokens missing from the NAV.
+  let code = null;
+  try { code = await rpc(c.rpc, 'eth_getCode', [MULTICALL, 'latest']); } catch (e) { warn(`${c.net} tokens: no se pudo consultar Multicall3 (${e.message})`); }
   for (const w of wallets) {
     try {
       const wei = big(await rpc(c.rpc, 'eth_getBalance', [w.address, 'latest']));
       if (wei > 0n) rows.push({ key: nk.key, wallet: w.id, net: c.net, qty: Number(wei) / 1e18 });
     } catch (e) { warn(`${c.net} saldo nativo: ${e.message}`); }
-    if (code === '0x') { warn(`${c.net}: sin Multicall3, no se leen tokens`); continue; }
+    if (code == null) continue; // already reported above
+    if (code === '0x') { warn(`${c.net} tokens: sin Multicall3, no se leen los tokens`); continue; }
     const data = '0x70a08231' + h64(0).slice(0, 24) + w.address.slice(2).toLowerCase();
     for (let i = 0; i < addrs.length; i += 350) {
       const batch = addrs.slice(i, i + 350);
