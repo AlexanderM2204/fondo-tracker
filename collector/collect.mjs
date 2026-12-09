@@ -804,9 +804,9 @@ const data = {
   // sudden jump of the result between two runs (a glitch looks like this; a real move persists): hold once
   if (prevPoint && now - prevPoint[0] < 2 * 3600e3) {
     const dPnl = (NAV - APORTES) - (prevPoint[1] - aportesUntil(prevPoint[0]));
-    // it only holds one run (a glitch goes away, a real move is published on the next run), so it never emails by
-    // itself: notifyAfter 2 as grave, and as aviso it lasts at most one more run
-    if (Math.abs(dPnl) > Math.max(500, 0.04 * NAV)) findings.push({ id: 'salto-resultado', notifyAfter: 2, level: activeRuns(prevAlerts, 'salto-resultado') >= 1 ? 'aviso' : 'grave', msg: 'El resultado cambió mucho desde la corrida anterior. Se retiene una corrida para confirmar que no es un error de lectura.' });
+    // it only holds one run (a glitch goes away, a real move is published on the next run), so it does not email:
+    // only if the result keeps jumping run after run for an hour (notifyAfter applies to both levels)
+    if (Math.abs(dPnl) > Math.max(500, 0.04 * NAV)) findings.push({ id: 'salto-resultado', notifyAfter: 6, level: activeRuns(prevAlerts, 'salto-resultado') >= 1 ? 'aviso' : 'grave', msg: 'El resultado cambió mucho desde la corrida anterior. Se retiene una corrida para confirmar que no es un error de lectura.' });
   }
   if (warnings.some((w) => /dirección desconocida/.test(w))) findings.push({ id: 'entrada-desconocida', level: 'aviso', msg: 'Entró dinero desde una dirección que no es del fondo; no se cuenta hasta que se confirme.' });
   if (warnings.some((w) => /Solana: no se pudo leer una transacción/.test(w))) findings.push({ id: 'solana-ilegible', level: 'aviso', msg: 'Hay transacciones de Solana que no se pudieron leer.' });
