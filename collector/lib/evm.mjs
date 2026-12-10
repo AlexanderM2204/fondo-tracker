@@ -383,7 +383,7 @@ function buildEvents(c, wallets, S) {
   const get = (tx, w) => { const k = tx + '|' + w.id; if (!perTx.has(k)) perTx.set(k, { tx, wallet: w, ins: {}, outs: {}, cps: new Set(), t: 0 }); return perTx.get(k); };
   // Address poisoning: a fake contract copying a symbol (USDG, ETH…) emits Transfer events "from" a fund wallet
   // to a look-alike address. A real token can only leave a wallet that received it first, so an outgoing
-  // transfer of a contract the wallet never received is fake and does not count (9/12: fake USDG 3.000 and
+  // transfer of a contract the wallet never received, in a transaction no fund wallet signed, is fake and does not count (9/12: fake USDG 3.000 and
   // fake ETH 1,98 on Robinhood Chain were being read as withdrawals).
   const received = new Set(Object.values(S.logs).filter((l) => byAddr.has(l.to) && BigInt(l.raw || 0) > 0n).map((l) => l.to + '|' + l.token));
   S.fakeOut ||= {};
@@ -395,8 +395,12 @@ function buildEvents(c, wallets, S) {
     if (!amt) continue;
     for (const [addr, sign, cp] of [[l.to, 1, l.from], [l.from, -1, l.to]]) {
       const w = byAddr.get(addr); if (!w) continue;
-      if (sign < 0 && !l.byBalance && !received.has(addr + '|' + l.token)) {
-        if (!S.fakeOut[l.tx]) { S.fakeOut[l.tx] = l.t; log(`${c.net}: se ignora una transferencia falsa de ${meta.sym} (token que la billetera nunca recibió)`); }
+      // fake = a token the wallet never received, moved in a transaction the fund did NOT sign. A transaction signed
+      // by a fund wallet is always real (25/11: 2.800 real USDC left HyperEVM whose arrival had no Transfer log);
+      // if the sender is unknown it counts (a real exit is never dropped on a guess).
+      const sender = S.txs[l.tx]?.from;
+      if (sign < 0 && !l.byBalance && !received.has(addr + '|' + l.token) && sender && !byAddr.has(sender)) {
+        if (S.fakeOut[l.tx] !== 2) { S.fakeOut[l.tx] = 2; log(`${c.net}: se ignora una transferencia falsa de ${meta.sym} (token que la billetera nunca recibió, transacción que el fondo no firmó)`); }
         continue;
       }
       const g = get(l.tx, w); g.t = l.t;
