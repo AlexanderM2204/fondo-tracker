@@ -474,7 +474,10 @@ function renderKpis(){
   const k=[
     {cls:'hero',lbl:'NAV · valor del fondo',val:usd(NAV),sub:(()=>{const t=D.perf?.today; return t?`<span class="${cls(t.usd)}">${sgn(t.usd)} (${t.pct!=null?sgn(t.pct,2,'%'):'—'})</span> hoy`:''})()},
     {lbl:'Rendimiento',val:D.aportes>0?`<span class="${cls(D.pnl)}">${sgn(D.pnl/D.aportes*100,1,'%')}</span>`:'—',sub:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span> sobre ${usd(D.aportes)} invertidos`+(D.pnlSplit?` · tokens <span class="${cls(D.pnlSplit.tokens)}">${sgn(D.pnlSplit.tokens)}</span> · perps <span class="${cls(D.pnlSplit.perps)}">${sgn(D.pnlSplit.perps)}</span>`:'')},
-    (()=>{const b=D.perf?.bench?.SP500, tb=D.perf?.umbral; return {lbl:'Mismo capital en el S&P 500',val:b?`<span class="${cls(b.usd)}">${sgn(b.usd)}</span>`:'—',sub:b?`${sgn(b.pct,1,'%')}${tb?` · en bonos del Tesoro <span class="${cls(tb.usd)}">${sgn(tb.usd)}</span> (${sgn(tb.pct,2,'%')})`:''} · con las mismas fechas de entrada`:''}})(),
+    (()=>{const b=D.perf?.bench?.SP500, tb=D.perf?.umbral; if(!b) return {lbl:'Si hubiera ido al S&P 500',val:'—',sub:''};
+      const diff=D.pnl-b.usd, lado=Math.abs(diff)<1?'igual que el S&P':diff>0?`<span class="up">${usd(Math.abs(diff))}</span> más que el S&P`:`<span class="down">${usd(Math.abs(diff))}</span> menos que el S&P`;
+      return {lbl:'Si hubiera ido al S&P 500',val:`<span class="${cls(b.usd)}">${sgn(b.usd)}</span> <span class="muted" style="font-size:.55em">(${sgn(b.pct,1,'%')})</span>`,
+        sub:`Lo que habría ganado el mismo capital, con las mismas fechas de entrada. El fondo lleva ${lado}${tb?` · bonos del Tesoro <span class="${cls(tb.usd)}">${sgn(tb.usd)}</span>`:''}`}})(),
     {lbl:'Capital aportado',val:usd(D.capitalBruto??D.aportes),sub:D.capital?`${D.capital.tramos.filter(t=>t.estado==='recibido').length} de ${D.capital.tramos.length} tramos${D.costosEntrada>=1?` · costos de entrada <span class="muted">${sgn(-D.costosEntrada)}</span> · llegó al mercado ${usd(D.aportes)}`:''}`:''},
   ];
   document.getElementById('kpis').innerHTML=k.map(x=>`<div class="kpi ${x.cls||''}"><div class="lbl">${x.lbl}</div><div class="val num">${x.val}</div><div class="sub num">${x.sub}</div></div>`).join('');

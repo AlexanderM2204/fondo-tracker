@@ -116,5 +116,29 @@
     "web": "https://rings.run",
     "x": "https://x.com/ringssol",
     "logo": "logos/tokens/RINGS.png?v=3"
+  },
+  "POD": {
+    "name": "Dolphin",
+    "cat": "IA",
+    "desc": "Token de Dolphin, una red descentralizada de inferencia de inteligencia artificial: operadores independientes corren modelos en su propio hardware y cobran en POD por cada respuesta. Los ingresos de la red se usan para recomprar POD en el mercado. Está en Base.",
+    "web": "https://dphn.ai",
+    "x": "https://x.com/dphnAI",
+    "logo": "logos/tokens/POD.png?v=1"
+  },
+  "DRV": {
+    "name": "Derive",
+    "cat": "DeFi · derivados",
+    "desc": "Token de Derive (antes Lyra), un exchange on-chain de opciones y perpetuos cripto sobre Ethereum. DRV sirve para gobernanza y staking, que da descuentos en comisiones; una parte de las comisiones del protocolo se usa para recomprar DRV.",
+    "web": "https://derive.xyz",
+    "x": "https://x.com/derivexyz",
+    "logo": "logos/tokens/DRV.png?v=1"
+  },
+  "UNSEEN": {
+    "name": "Unseen",
+    "cat": "Privacidad · trading",
+    "desc": "Token de Unseen, una capa de privacidad para operar perpetuos de cripto y acciones en Hyperliquid: el saldo queda en una bóveda privada en Elysium y las órdenes salen desde una cuenta compartida. Parte de las comisiones se usa para recomprar UNSEEN y quemarlo.",
+    "web": "https://www.unseen.money",
+    "x": "https://x.com/unseendotmoney",
+    "logo": "logos/tokens/UNSEEN.png?v=1"
   }
 }

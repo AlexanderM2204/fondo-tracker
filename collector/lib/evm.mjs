@@ -381,6 +381,12 @@ function buildEvents(c, wallets, S) {
   const nk = nativeKey(c);
   const perTx = new Map();
   const get = (tx, w) => { const k = tx + '|' + w.id; if (!perTx.has(k)) perTx.set(k, { tx, wallet: w, ins: {}, outs: {}, cps: new Set(), t: 0 }); return perTx.get(k); };
+  // Address poisoning: a fake contract copying a symbol (USDG, ETH…) emits Transfer events "from" a fund wallet
+  // to a look-alike address. A real token can only leave a wallet that received it first, so an outgoing
+  // transfer of a contract the wallet never received is fake and does not count (9/12: fake USDG 3.000 and
+  // fake ETH 1,98 on Robinhood Chain were being read as withdrawals).
+  const received = new Set(Object.values(S.logs).filter((l) => byAddr.has(l.to) && BigInt(l.raw || 0) > 0n).map((l) => l.to + '|' + l.token));
+  S.fakeOut ||= {};
   for (const l of Object.values(S.logs)) {
     const meta = S.tok[l.token]; if (!meta || !l.t) continue;
     const key = `${c.net}|${l.token}`;
@@ -389,6 +395,10 @@ function buildEvents(c, wallets, S) {
     if (!amt) continue;
     for (const [addr, sign, cp] of [[l.to, 1, l.from], [l.from, -1, l.to]]) {
       const w = byAddr.get(addr); if (!w) continue;
+      if (sign < 0 && !l.byBalance && !received.has(addr + '|' + l.token)) {
+        if (!S.fakeOut[l.tx]) { S.fakeOut[l.tx] = l.t; log(`${c.net}: se ignora una transferencia falsa de ${meta.sym} (token que la billetera nunca recibió)`); }
+        continue;
+      }
       const g = get(l.tx, w); g.t = l.t;
       const side = sign > 0 ? g.ins : g.outs; side[key] = (side[key] || 0) + amt; g.cps.add(cp);
     }

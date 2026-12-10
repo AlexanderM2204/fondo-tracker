@@ -366,6 +366,10 @@ const flows = tranches.filter((t) => t.estado === 'recibido').map((t) => ({ t: t
   .sort((a, b) => a.t - b.t);
 for (const e of events) if ((e.type === 'in' || e.type === 'out') && !e.internal && !e.income && !e.ignored && e.usd >= 1) e.flow = e.type === 'in' ? 'aporte' : 'retiro';
 const APORTES = flows.reduce((a, f) => a + f.usd, 0);
+// The fund has not paid anything back to investors: a large exit that no bridge explains lowers the capital and
+// moves the result, so it must not go by unnoticed (9/12: a fake 3.000 USDG transfer was read as a withdrawal).
+for (const e of events) if (e.flow === 'retiro' && !e.forced && e.usd >= 500 && e.t > Date.now() - 7 * 864e5)
+  findings.push({ id: `retiro:${e.net}`, level: 'aviso', msg: `Una salida grande en ${e.net} quedó como retiro (no se encontró a qué red o wallet del fondo fue). Confirmar si fue un retiro real.` });
 const aportesUntil = (t) => flows.reduce((a, f) => a + (f.t <= t ? f.usd : 0), 0);
 
 // ------------------------------------------------------------------ perps
