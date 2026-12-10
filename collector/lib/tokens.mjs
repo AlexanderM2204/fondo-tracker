@@ -142,7 +142,10 @@ function histSource(t) {
   if (t.hlPerpCoin) return { kind: 'hl', coin: t.hlPerpCoin };
   const g = t.group;
   if (isStableGroup(g) && t.stableOk !== false) return { kind: 'const' };
-  if (HL.mids[g] && !g.startsWith('@')) return { kind: 'hl', coin: g };
+  // a contract token only borrows the price of its symbol (ETH, HYPE…) when it is the real one: listed, or with a
+  // market of its own. Fake tokens copy symbols and emit fake transfers out of the wallet (address poisoning,
+  // 2026-12-09: a fake "ETH" on Robinhood Chain made a 1,98 ETH withdrawal appear that never happened).
+  if (HL.mids[g] && !g.startsWith('@') && (t.native || !(t.addr || t.mint) || t.listed || PX[t.key]?.px)) return { kind: 'hl', coin: g };
   if (t.hlName && HL.spotPairOf[t.hlName]) return { kind: 'hl', coin: HL.spotPairOf[t.hlName] };
   if (HL.spotPairOf[g] && HL.spot[g]?.vol > 10000) return { kind: 'hl', coin: HL.spotPairOf[g] };
   if (t.pool && t.gtNet) return { kind: 'gt', net: t.gtNet, pool: t.pool, token: t.addr || t.mint };
@@ -182,7 +185,10 @@ export function pxAt(key, t) {
     const near = [lv[lo], lv[lo - 1]].filter(Boolean).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
     if (near && Math.abs(near[0] - t) <= LIVE_WINDOW) return near[1];
   }
-  const pts = CACHE[key];
+  // a contract token with no listing, no market and no pool of its own has no price but the fund's own swaps:
+  // never one borrowed from its symbol (a cached series from before this rule included)
+  const unpriced = (tk.addr || tk.mint) && !tk.native && !tk.listed && !PX[key]?.px && !tk.pool && !tk.hlPerpCoin && !tk.hlName;
+  const pts = unpriced ? null : CACHE[key];
   if (pts?.length) {
     let lo = 0, hi = pts.length - 1;
     if (t <= pts[0][0]) return pts[0][1];
