@@ -423,6 +423,29 @@ if (NAV > 0) {
   for (const p of state.hourly) { const prev = kept[kept.length - 1]; if (!prev || p[0] > now - 48 * 3600e3 || p[0] - prev[0] >= 40 * 60e3) kept.push(p); }
   state.hourly = kept;
 }
+// Snapshots taken while money is moving between networks: a run reads the networks one after another over a few
+// minutes, so money that left one network after it was read and reached another before it was read is counted twice,
+// and the other way round it is missing (9/12 16:47 UTC: ~7.000 in bridges made the NAV dip to ~24.500 for one point).
+// A point far from both neighbours, which agree with each other, with no contribution or withdrawal in between, is
+// such a reading and is dropped. The latest point stays (it has no next neighbour yet; the next run decides).
+{
+  const h = state.hourly, out = [];
+  for (let i = 0; i < h.length; i++) {
+    const a = out[out.length - 1];
+    let skip = 0;
+    // up to 3 readings in a row (a run every 10 minutes)
+    for (let k = 1; k <= 3 && a && !skip; k++) {
+      const b = h[i + k]; if (!b || b[0] - a[0] > 3 * 3600e3 || flows.some((f) => f.t > a[0] && f.t <= b[0])) continue;
+      const mid = (a[1] + b[1]) / 2, devs = h.slice(i, i + k).map((p) => p[1] - mid);
+      const minDev = Math.min(...devs.map(Math.abs)), sameSign = devs.every((d) => Math.sign(d) === Math.sign(devs[0]));
+      if (sameSign && minDev > Math.max(300, 0.03 * mid) && Math.abs(a[1] - b[1]) < 0.3 * minDev) skip = k;
+    }
+    if (skip) { i += skip - 1; continue; }
+    out.push(h[i]);
+  }
+  if (out.length < h.length) log(`Serie del NAV: ${h.length - out.length} lectura(s) tomadas con plata en tránsito entre redes, descartadas`);
+  state.hourly = out;
+}
 // one-time repair: on 2026-12-03 between 14:30 and 16:00 UTC the Solana reader could not read the new transaction
 // version, so UMBRA and RINGS were left out and the stored NAV points dipped by ~4.200 USD that never happened
 if (!state.seriesFix2) {

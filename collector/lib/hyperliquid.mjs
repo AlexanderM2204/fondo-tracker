@@ -164,7 +164,8 @@ export async function hyperliquidWallet(w, st, fundAddrs) {
   const groups = new Map(); // aggregate fills of the same order for the history list
   for (const f of fills) {
     const spot = f.coin.startsWith('@') || f.coin.includes('/');
-    const k = `${f.hash}|${f.coin}|${f.dir}`;
+    // one row per order: a limit order filled by many takers comes as many fills with different hashes but one oid
+    const k = `${f.oid ?? f.hash}|${f.coin}|${f.dir}`;
     const g = groups.get(k) || { t: f.t, coin: f.coin, spot, dir: f.dir, side: f.side, sz: 0, ntl: 0, pnl: 0, fee: 0, feeToken: f.feeToken, hash: f.hash };
     g.sz += f.sz; g.ntl += f.sz * f.px; g.pnl += f.cpnl; g.fee += f.fee; groups.set(k, g);
   }
