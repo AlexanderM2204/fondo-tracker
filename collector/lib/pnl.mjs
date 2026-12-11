@@ -157,6 +157,9 @@ export function dailyBreakdown({ events, holdings, day0, now, perpFills, funding
     const same = a === b || (isStableGroup(a) && isStableGroup(b)); // USDT on Solana → USDC on Arbitrum is still a dollar bridge
     if (same) { const d = dayKey(e.t); bridgeBy[d] = (bridgeBy[d] || 0) + (e.usd || 0) - (e.pairOut.usd || 0); }
   }
+  // protocol positions: what went in (−) and came back (+) each day
+  const protoBy = {};
+  for (const e of events) if (e.proto && !e.ignored) { const d = dayKey(e.t); protoBy[d] = (protoBy[d] || 0) + (e.type === 'in' ? 1 : -1) * (e.usd || 0); }
   const r2 = (x) => Math.round(x * 100) / 100;
   const out = {};
   let acc = 0;
@@ -172,7 +175,7 @@ export function dailyBreakdown({ events, holdings, day0, now, perpFills, funding
     }
     const perps = { realized: realizedBy[d] || 0, funding: fundingBy[d] || 0, unrealized: unreal[i] - (i ? unreal[i - 1] : 0) };
     perps.total = perps.realized + perps.funding + perps.unrealized;
-    let otros = bridgeBy[d] || 0;
+    let otros = (bridgeBy[d] || 0) + (protoBy[d] || 0);
     const ingreso = entryCosts[d] || 0; // on-ramp fee of a tranche and what stayed in BloFin
     const total = perps.total + tok + otros + ingreso;
     acc += total;

@@ -302,6 +302,14 @@ if (CAPITAL) {
     o.matched = i.matched = true; o.internal = i.internal = true; i.pair = o.net; o.pair = i.net; i.pairOut = o; o.pairIn = i;
   }
 }
+// Protocol positions: a transaction the fund signed that sends tokens into a protocol (a position, a bet, a vault),
+// or gets them back, with no bridge explaining it, is neither a withdrawal nor an unknown entry. What came back minus
+// what went in is the result, counted with "otros" (an open position is not valued until it comes back).
+// (11/12: 3 × 50 USDT into a Solana protocol were read as withdrawals and the JupUSD that came back was discarded.)
+for (const e of events) {
+  if (!e.protocol || e.internal || e.capital || e.ignored || e.forced || (e.type !== 'in' && e.type !== 'out')) continue;
+  e.internal = true; e.proto = true; e.label = e.type === 'out' ? 'Depósito en protocolo' : 'Retiro de protocolo';
+}
 // Inflows from addresses that are not the fund's, BloFin, the financiera nor a matched bridge are not the fund's
 // business (dust sent to trick you into copying a lookalike address, unknown deposits). They are left out of
 // contributions and history; anything worth more than US$ 5 is listed in the data notes so Alex can say what it was.
@@ -368,6 +376,9 @@ for (const e of events) if ((e.type === 'in' || e.type === 'out') && !e.internal
 const APORTES = flows.reduce((a, f) => a + f.usd, 0);
 // The fund has not paid anything back to investors: a large exit that no bridge explains lowers the capital and
 // moves the result, so it must not go by unnoticed (9/12: a fake 3.000 USDG transfer was read as a withdrawal).
+// a large amount in a protocol is not in the NAV until it comes back: make sure it is one and not a bridge that was missed
+for (const e of events) if (e.proto && e.type === 'out' && e.usd >= 500 && e.t > Date.now() - 7 * 864e5)
+  findings.push({ id: `protocolo:${e.net}`, level: 'aviso', msg: `Un depósito grande en un protocolo de ${e.net} no está valuado hasta que vuelva. Confirmar que no es un puente que no se reconoció.` });
 for (const e of events) if (e.flow === 'retiro' && !e.forced && e.usd >= 500 && e.t > Date.now() - 7 * 864e5)
   findings.push({ id: `retiro:${e.net}`, level: 'aviso', msg: `Una salida grande en ${e.net} quedó como retiro (no se encontró a qué red o wallet del fondo fue). Confirmar si fue un retiro real.` });
 const aportesUntil = (t) => flows.reduce((a, f) => a + (f.t <= t ? f.usd : 0), 0);
@@ -428,23 +439,27 @@ if (NAV > 0) {
 // and the other way round it is missing (9/12 16:47 UTC: ~7.000 in bridges made the NAV dip to ~24.500 for one point).
 // A point far from both neighbours, which agree with each other, with no contribution or withdrawal in between, is
 // such a reading and is dropped. The latest point stays (it has no next neighbour yet; the next run decides).
-{
-  const h = state.hourly, out = [];
+const despike = (h, maxGap, agree) => {
+  const out = [];
   for (let i = 0; i < h.length; i++) {
     const a = out[out.length - 1];
     let skip = 0;
     // up to 3 readings in a row (a run every 10 minutes)
     for (let k = 1; k <= 3 && a && !skip; k++) {
-      const b = h[i + k]; if (!b || b[0] - a[0] > 3 * 3600e3 || flows.some((f) => f.t > a[0] && f.t <= b[0])) continue;
+      const b = h[i + k]; if (!b || b[0] - a[0] > maxGap || flows.some((f) => f.t > a[0] && f.t <= b[0])) continue;
       const mid = (a[1] + b[1]) / 2, devs = h.slice(i, i + k).map((p) => p[1] - mid);
       const minDev = Math.min(...devs.map(Math.abs)), sameSign = devs.every((d) => Math.sign(d) === Math.sign(devs[0]));
-      if (sameSign && minDev > Math.max(300, 0.03 * mid) && Math.abs(a[1] - b[1]) < 0.3 * minDev) skip = k;
+      if (sameSign && minDev > Math.max(300, 0.03 * mid) && Math.abs(a[1] - b[1]) < agree * minDev) skip = k;
     }
     if (skip) { i += skip - 1; continue; }
     out.push(h[i]);
   }
-  if (out.length < h.length) log(`Serie del NAV: ${h.length - out.length} lectura(s) tomadas con plata en tránsito entre redes, descartadas`);
-  state.hourly = out;
+  return out;
+};
+{
+  const before = state.hourly.length;
+  state.hourly = despike(state.hourly, 3 * 3600e3, 0.3);
+  if (state.hourly.length < before) log(`Serie del NAV: ${before - state.hourly.length} lectura(s) tomadas con plata en tránsito entre redes, descartadas`);
 }
 // one-time repair: on 2026-12-03 between 14:30 and 16:00 UTC the Solana reader could not read the new transaction
 // version, so UMBRA and RINGS were left out and the stored NAV points dipped by ~4.200 USD that never happened
@@ -505,7 +520,8 @@ if (!state.seriesFix1) {
     recon.push([t, round(v, 2)]);
   }
   recon.reverse();
-  state.series = recon.filter(([t]) => t < firstHourly - 30 * 60e3).concat(state.hourly).filter(([t]) => t >= day0 - 3600e3);
+  // the reconstructed part has the same problem where money was crossing a bridge at a grid point (points 4 h apart)
+  state.series = despike(recon.filter(([t]) => t < firstHourly - 30 * 60e3), 9 * 3600e3, 0.5).concat(state.hourly).filter(([t]) => t >= day0 - 3600e3);
   state.day0 = day0;
 }
 // ------------------------------------------------------------------ PnL by token and daily breakdown
@@ -742,8 +758,8 @@ const txs = events.filter((e) => !e.ignored && !(e.type !== 'perp' && (e.usd || 
     let kind = e.type, label = e.label;
     if (e.type === 'perp') label = DIR_ES[e.dir] || e.dir;
     else if (e.type === 'in' && e.capital) { kind = 'in'; label = e.capital === 'financiera' ? `Entrada de capital${e.tranche ? ` · ${tranches[e.tranche - 1]?.nombre || 'tramo ' + e.tranche}` : ''}` : e.label; }
-    else if (e.type === 'in') { kind = 'in'; label = e.internal ? (e.pair ? `Interno · desde ${e.pair}` : 'Movimiento interno') : e.income ? (e.label === 'Airdrop' ? 'Airdrop' : 'Recompensa') : e.inferred ? e.label : e.flow ? 'Aporte' : 'Recibido'; }
-    else if (e.type === 'out') { kind = 'out'; label = e.internal ? (e.pair ? `Interno · a ${e.pair}` : e.bridge ? `Interno · a ${e.bridge}` : 'Movimiento interno') : e.inferred ? e.label : e.flow ? 'Retiro' : 'Enviado'; }
+    else if (e.type === 'in') { kind = 'in'; label = e.proto ? e.label : e.internal ? (e.pair ? `Interno · desde ${e.pair}` : 'Movimiento interno') : e.income ? (e.label === 'Airdrop' ? 'Airdrop' : 'Recompensa') : e.inferred ? e.label : e.flow ? 'Aporte' : 'Recibido'; }
+    else if (e.type === 'out') { kind = 'out'; label = e.proto ? e.label : e.internal ? (e.pair ? `Interno · a ${e.pair}` : e.bridge ? `Interno · a ${e.bridge}` : 'Movimiento interno') : e.inferred ? e.label : e.flow ? 'Retiro' : 'Enviado'; }
     return {
       t: e.t, net: e.net, w: e.wallet, kind, label, internal: !!e.internal, flow: e.flow || null,
       ins: legs(e.ins), outs: legs(e.outs), coin: e.coin ? (e.coin.includes(':') ? e.coin.split(':')[1] : e.coin) : null, venue: e.venue || null,

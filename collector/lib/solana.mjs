@@ -64,6 +64,12 @@ export async function solanaWallet(w, S, metaCache) {
   const pendingSet = new Set(S.pending);
   const add = (sig) => { if (!S.sigs[sig] && !pendingSet.has(sig)) { pendingSet.add(sig); S.pending.push(sig); } };
   // transactions given up as unreadable (e.g. a new transaction version the collector did not ask for yet) are retried once per fix
+  // once: re-read the transactions of the last days to learn which ones were signed by the fund and the program
+  // they called (protocol positions, 11/12)
+  if (!S.protoRound) {
+    for (const [sig, g] of Object.entries(S.sigs)) if (g.t > Date.parse('2026-12-05T00:00:00Z')) { delete S.sigs[sig]; if (!pendingSet.has(sig)) { pendingSet.add(sig); S.pending.unshift(sig); } }
+    S.protoRound = 1;
+  }
   if ((S.retryRound || 0) < 1) {
     for (const [sig, g] of Object.entries(S.sigs)) if (g.unreadable) { delete S.sigs[sig]; if (S.tries) delete S.tries[sig]; if (!pendingSet.has(sig)) { pendingSet.add(sig); S.pending.unshift(sig); } }
     S.retryRound = 1;
@@ -124,7 +130,11 @@ export async function solanaWallet(w, S, metaCache) {
         (d > 0 ? ins : outs).push([m, Math.abs(d)]); seen.add(m);
         for (const [k, q] of Object.entries(others)) if (k.startsWith(m + '|') && Math.sign(q) === -Math.sign(d) && Math.abs(Math.abs(q) - Math.abs(d)) / Math.abs(d) < 0.05) cp = k.split('|')[1];
       }
-      S.sigs[sig] = { t: (tx.blockTime || 0) * 1000, ins, outs, fee, cp };
+      // signed by the fund and calling a program other than the basic ones: a deposit into / return from a protocol
+      // (a position, a bet, a vault) when no bridge explains it (decided in collect.mjs)
+      const BASIC = /^(11111111111111111111111111111111|TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA|TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb|ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL|ComputeBudget111111111111111111111111111111|MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr|Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo)$/;
+      const prog = keys[0] === w.address ? (tx.transaction.message.instructions || []).map((i) => i.programId || keys[i.programIdIndex]).find((x) => x && !BASIC.test(x)) || null : null;
+      S.sigs[sig] = { t: (tx.blockTime || 0) * 1000, ins, outs, fee, cp, prog };
     } catch (e) {
       if (/429|rate|too many/i.test(e.message)) { warn('Solana: límite de uso del RPC; el resto se procesa en la próxima corrida'); break; }
       // move the failing one to the back; after 3 failed attempts give up on it (pruned or unreadable on the public RPC)
@@ -144,7 +154,7 @@ export async function solanaWallet(w, S, metaCache) {
     // unsolicited airdrops of unverified tokens are spam
     if (!outs.length && g.ins.every(([m]) => m !== SOL_MINT && !metaCache[m]?.verified)) continue;
     const type = ins.length && outs.length ? 'swap' : ins.length ? 'in' : 'out';
-    out.events.push({ t: g.t, net: 'Solana', wallet: w.id, type, ins, outs, tx: sig, cp: g.cp, feeNative: g.fee, feeKey: solKey(SOL_MINT), label: type === 'swap' ? 'Swap' : type === 'in' ? 'Recibido' : 'Enviado' });
+    out.events.push({ t: g.t, net: 'Solana', wallet: w.id, type, ins, outs, tx: sig, cp: g.cp, protocol: type !== 'swap' ? g.prog || null : null, feeNative: g.fee, feeKey: solKey(SOL_MINT), label: type === 'swap' ? 'Swap' : type === 'in' ? 'Recibido' : 'Enviado' });
   }
   return out;
 }

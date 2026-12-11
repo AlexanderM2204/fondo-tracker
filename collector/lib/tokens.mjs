@@ -8,7 +8,7 @@ export const reg = (key, info) => (TOK[key] = Object.assign(TOK[key] || { key },
 
 const ALIAS = { WHYPE: 'HYPE', WETH: 'ETH', WSOL: 'SOL', 'USD₮0': 'USDT', USDT0: 'USDT', 'USDC.E': 'USDC', USDBC: 'USDC', 'USDT.E': 'USDT', WBNB: 'BNB', UETH: 'ETH', UBTC: 'BTC', USOL: 'SOL', WBTC: 'BTC', CBBTC: 'BTC' };
 export const groupOf = (sym) => { const s = String(sym || '?').toUpperCase().trim(); return ALIAS[s] || s; };
-export const STABLE_GROUPS = new Set(['USDC', 'USDT', 'USDG', 'USDE', 'USDH', 'PYUSD', 'DAI', 'FDUSD', 'USDS', 'RLUSD', 'USD1', 'USDHL', 'FEUSD', 'USDXL']);
+export const STABLE_GROUPS = new Set(['USDC', 'USDT', 'USDG', 'USDE', 'USDH', 'PYUSD', 'DAI', 'FDUSD', 'USDS', 'RLUSD', 'USD1', 'USDHL', 'FEUSD', 'USDXL', 'JUPUSD']);
 export const isStableGroup = (g) => STABLE_GROUPS.has(g);
 
 // ------------------------------------------------------------------ current prices
