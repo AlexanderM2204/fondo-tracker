@@ -866,9 +866,12 @@ const balanceFail = warnings.filter((w) => /^(Hyperliquid (precios|cuenta|spot|s
 if (process.env.GITHUB_REPOSITORY) {
   const [owner, repo] = process.env.GITHUB_REPOSITORY.split('/');
   try {
-    const r = await fetch(`https://${owner.toLowerCase()}.github.io/${repo}/data.json`, { method: 'HEAD', signal: AbortSignal.timeout(15000) });
+    // a query string makes GitHub's CDN ask the origin, so a stale cache node near the runner does not count (13/12:
+    // two runs saw an old copy for an hour while every deploy had succeeded)
+    const r = await fetch(`https://${owner.toLowerCase()}.github.io/${repo}/data.json?t=${now}`, { method: 'HEAD', signal: AbortSignal.timeout(15000) });
     const lm = Date.parse(r.headers.get('last-modified') || '');
-    if (r.ok && lm && now - lm > 3600e3) findings.push({ id: 'pagina-desactualizada', level: 'aviso', msg: 'La página publicada no se actualiza hace más de una hora.' });
+    // emailed only if it lasts another hour (6 runs): a slow GitHub Pages fixes itself
+    if (r.ok && lm && now - lm > 3600e3) findings.push({ id: 'pagina-desactualizada', level: 'aviso', notifyAfter: 6, msg: 'La página publicada no se actualiza hace más de una hora.' });
   } catch { /* the page could not be reached from here: not a finding by itself */ }
 }
 if (balanceFail.length) findings.push({ id: 'lectura-saldos', level: 'grave', notifyAfter: 6, msg: 'No se pudieron leer algunos saldos (se avisa si sigue así una hora).' });
@@ -880,7 +883,7 @@ const seen = new Set();
 // only repeat the same problem (the internal checks, days vs total and the chart, still run).
 const fromNav = new Set(['salto-resultado', 'ajuste-dia', 'resultado-sin-clasificar']);
 const checked = findings.filter((f) => {
-  const net = /^(token-sin-compra|salida-no-rastreada|entrada-no-rastreada|sin-precio):(.+)$/.exec(f.id)?.[2];
+  const net = /^(token-sin-compra|salida-no-rastreada|entrada-no-rastreada|sin-precio|retiro|protocolo):(.+)$/.exec(f.id)?.[2];
   if (net && failedNets.has(net)) return false;
   if (balanceFail.length && fromNav.has(f.id)) return false;
   if (seen.has(f.id)) return false;
