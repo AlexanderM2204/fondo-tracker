@@ -10,11 +10,15 @@ export const CHAINS = [
   { net: 'Base', id: 8453, native: 'ETH', rpc: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'], bs: 'https://base.blockscout.com', archive: 'https://mainnet.base.org', cg: 'base', ds: 'base', gt: 'base', expl: 'https://basescan.org' },
   { net: 'Arbitrum', id: 42161, native: 'ETH', rpc: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum-one-rpc.publicnode.com'], bs: 'https://arbitrum.blockscout.com', logs: { url: 'https://arb1.arbitrum.io/rpc', span: 30000 }, archive: 'https://arbitrum.gateway.tenderly.co', cg: 'arbitrum-one', ds: 'arbitrum', gt: 'arbitrum', expl: 'https://arbiscan.io' },
   { net: 'BSC', id: 56, native: 'BNB', rpc: ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.bnbchain.org'], archive: 'https://bsc-mainnet.public.blastapi.io', cg: 'binance-smart-chain', ds: 'bsc', gt: 'bsc', expl: 'https://bscscan.com' },
-  { net: 'Robinhood Chain', id: 4663, native: 'ETH', rpc: ['https://rpc.mainnet.chain.robinhood.com'], bs: 'https://robinhoodchain.blockscout.com', logs: { url: 'https://rpc.mainnet.chain.robinhood.com', span: 30000, maxCalls: 240 }, cg: 'robinhood', ds: 'robinhood', gt: 'robinhood', expl: 'https://robinhoodchain.blockscout.com' },
+  { net: 'Robinhood Chain', id: 4663, native: 'ETH', rpc: ['https://rpc.mainnet.chain.robinhood.com'], balRpc: ['https://robinhood-rpc.publicnode.com', 'https://robinhood.drpc.org'], bs: 'https://robinhoodchain.blockscout.com', logs: { url: 'https://rpc.mainnet.chain.robinhood.com', span: 30000, maxCalls: 240 }, cg: 'robinhood', ds: 'robinhood', gt: 'robinhood', expl: 'https://robinhoodchain.blockscout.com' },
   { net: 'HyperEVM', id: 999, native: 'HYPE', rpc: ['https://rpc.hyperliquid.xyz/evm', 'https://hyperliquid-rpc.publicnode.com'], logs: { url: 'https://hyperliquid-rpc.publicnode.com', span: 50000 }, archive: 'https://hyperliquid-rpc.publicnode.com', cg: 'hyperevm', ds: 'hyperevm', gt: 'hyperevm', expl: 'https://hyperevmscan.io',
     extra: ['0x5555555555555555555555555555555555555555', '0xb88339cb7199b77e23db6e890353e22632ba630f', '0xb8ce59fc3717ada4c02eadf9682a9e934f625ebb', '0xfd739d4e423301ce9385c1fb8850539d657c296d'] },
-  { net: 'Elysium', id: 99901, native: 'HYPE', rpc: ['https://rpc.elysium.kinetiq.xyz'], logs: { url: 'https://rpc.elysium.kinetiq.xyz', span: 5000000 }, archive: 'https://rpc.elysium.kinetiq.xyz', ds: 'elysium', gt: 'elysium', expl: 'https://elysium.kinetiq.xyz' },
+  { net: 'Elysium', id: 99901, native: 'HYPE', rpc: ['https://rpc.elysium.kinetiq.xyz'], balRpc: ['https://elysium-rpc.publicnode.com', 'https://elysium.drpc.org'], logs: { url: 'https://rpc.elysium.kinetiq.xyz', span: 5000000 }, archive: 'https://rpc.elysium.kinetiq.xyz', ds: 'elysium', gt: 'elysium', expl: 'https://elysium.kinetiq.xyz' },
 ];
+// Current balances can also come from other public endpoints of the same network (they serve the latest state but
+// not long history): when the network's own RPC is saturated (13/12: Robinhood answered "too many requests" for
+// 30 minutes and the page was held), the balance reads move to the next one.
+const balEnds = (c) => [...c.rpc, ...(c.balRpc || [])];
 export const EXPLORERS = Object.fromEntries(CHAINS.map((c) => [c.net, c.expl]));
 
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
@@ -52,7 +56,7 @@ const decStr = (h) => {
 async function tokenInfo(c, addr, S) {
   const cache = (S.tok ||= {});
   if (cache[addr]) return cache[addr];
-  const call = (data) => rpc(c.rpc, 'eth_call', [{ to: addr, data }, 'latest']).catch(() => null);
+  const call = (data) => rpc(balEnds(c), 'eth_call', [{ to: addr, data }, 'latest']).catch(() => null);
   const [s, n, d] = [await call('0x95d89b41'), await call('0x06fdde03'), await call('0x313ce567')];
   return (cache[addr] = { sym: decStr(s) || '?', name: decStr(n) || decStr(s) || '?', dec: d ? Number(big(d)) : 18 });
 }
@@ -101,11 +105,11 @@ export async function evmBalances(c, wallets, S, nativePxFn) {
   // balances of this network are unknown: reported as a failed read ("<net> tokens: …"), so the run is held,
   // never published with those tokens missing from the NAV.
   let code = null;
-  try { code = await rpc(c.rpc, 'eth_getCode', [MULTICALL, 'latest']); } catch (e) { warn(`${c.net} tokens: no se pudo consultar Multicall3 (${e.message})`); }
+  try { code = await rpc(balEnds(c), 'eth_getCode', [MULTICALL, 'latest']); } catch (e) { warn(`${c.net} tokens: no se pudo consultar Multicall3 (${e.message})`); }
   const held = {}; // token addresses with a balance, per wallet (followed by the token walk in the next history read)
   for (const w of wallets) {
     try {
-      const wei = big(await rpc(c.rpc, 'eth_getBalance', [w.address, 'latest']));
+      const wei = big(await rpc(balEnds(c), 'eth_getBalance', [w.address, 'latest']));
       if (wei > 0n) rows.push({ key: nk.key, wallet: w.id, net: c.net, qty: Number(wei) / 1e18 });
     } catch (e) { warn(`${c.net} saldo nativo: ${e.message}`); }
     if (code == null) continue; // already reported above
@@ -114,7 +118,7 @@ export async function evmBalances(c, wallets, S, nativePxFn) {
     for (let i = 0; i < addrs.length; i += 350) {
       const batch = addrs.slice(i, i + 350);
       try {
-        const res = decAggregate3(await rpc(c.rpc, 'eth_call', [{ to: MULTICALL, data: encAggregate3(batch.map((a) => [a, data])) }, 'latest']));
+        const res = decAggregate3(await rpc(balEnds(c), 'eth_call', [{ to: MULTICALL, data: encAggregate3(batch.map((a) => [a, data])) }, 'latest']));
         for (let k = 0; k < batch.length; k++) {
           const v = res[k]; if (!v || v === 0n) continue;
           const addr = batch[k];
