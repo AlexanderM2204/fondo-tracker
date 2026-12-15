@@ -245,7 +245,10 @@ const keyOf = (e, k) => `${e.net}|${e.wallet}|${k}`;
     if (left > 0 && left * px >= 1 && left > sum + tol) {
       const firstHere = Math.min(...events.filter((e) => e.net === net && e.wallet === wallet && !e.inferred && e.t > 0).map((e) => e.t));
       const t = stored.length ? Date.now() : Number.isFinite(firstHere) ? firstHere - 1000 : list.length ? list[0][0] - 1000 : state.startMs;
-      stored.push({ t, q: left - sum, first: !stored.length }); if (stored.length > 1 && (left - sum) * px >= 50) findings.push({ id: `entrada-no-rastreada:${net}`, level: 'aviso', msg: `Apareció saldo en ${net} que el historial no explica.` }); sum = left;
+      // an opening balance that shows up only now, on a wallet the tracker has followed for days, is a move it failed to
+      // read (14/12: TRX paid out by a Tron swap became an "opening balance" and moved the capital tile, silently)
+      const lateFirst = !stored.length && state.hourly.length && Date.now() - state.hourly[0][0] > 2 * 864e5 && Number.isFinite(firstHere) && Date.now() - firstHere > 2 * 864e5;
+      stored.push({ t, q: left - sum, first: !stored.length }); if ((stored.length > 1 || lateFirst) && (left - sum) * px >= 50) findings.push({ id: `entrada-no-rastreada:${net}`, level: 'aviso', msg: `Apareció saldo en ${net} que el historial no explica.` }); sum = left;
     }
     while (stored.length && sum > Math.max(0, left) + tol) { const x = stored[stored.length - 1]; const cut = Math.min(x.q, sum - Math.max(0, left)); x.q -= cut; sum -= cut; if (x.q <= tol) stored.pop(); }
     for (const x of stored) events.push({ t: x.t, net, wallet, type: 'in', ins: [[key, x.q]], outs: [], tx: null, inferred: true, initial: !!x.first, label: x.first ? 'Saldo inicial' : 'Entrada no rastreada' });

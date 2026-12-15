@@ -61,20 +61,38 @@ export async function tronWallet(w, S) {
       const tx = (S.txs[x.transaction_id] ||= { t: x.block_timestamp, legs: [] });
       tx.legs.push([c, x.from === me ? -1 : 1, Number(BigInt(x.value)) / 10 ** x.token_info.decimals, x.from === me ? x.to : x.from]);
     });
+    // TRX that moves inside a contract call (a swap that pays out TRX, TRX sent into a swap) is not a transfer of its
+    // own: it is the call's value or one of its internal transactions. (14/12: a 50 USDT → 179 TRX swap on SunSwap was
+    // read as a 50 USDT withdrawal, and the TRX as an opening balance.) Transactions read before this are read once more.
+    const fullPass = !S.intRound;
     await crawl('transactions', (x) => {
-      if (S.seen[x.txID]) return 'known';
+      const known = S.seen[x.txID];
+      if (known && !fullPass) return 'known';
       S.seen[x.txID] = 1;
       const c = x.raw_data?.contract?.[0]; const v = c?.parameter?.value || {};
       if (x.ret?.[0]?.contractRet && x.ret[0].contractRet !== 'SUCCESS') return;
       const owner = hexToTron(v.owner_address);
       const tx = (S.txs[x.txID] ||= { t: x.block_timestamp, legs: [] });
-      if (owner === me) tx.fee = (x.ret?.[0]?.fee ?? ((x.energy_fee || 0) + (x.net_fee || 0))) / 1e6; // ret.fee is the total TRX burned
-      if (c?.type === 'TransferContract' && v.amount) {
-        const to = hexToTron(v.to_address);
-        if (owner === me) tx.legs.push(['native', -1, v.amount / 1e6, to]);
-        else if (to === me) tx.legs.push(['native', 1, v.amount / 1e6, owner]);
+      if (!known) {
+        if (owner === me) tx.fee = (x.ret?.[0]?.fee ?? ((x.energy_fee || 0) + (x.net_fee || 0))) / 1e6; // ret.fee is the total TRX burned
+        if (c?.type === 'TransferContract' && v.amount) {
+          const to = hexToTron(v.to_address);
+          if (owner === me) tx.legs.push(['native', -1, v.amount / 1e6, to]);
+          else if (to === me) tx.legs.push(['native', 1, v.amount / 1e6, owner]);
+        }
+      }
+      if (!tx.int) {
+        tx.int = 1;
+        if (c?.type === 'TriggerSmartContract' && owner === me && v.call_value > 0) tx.legs.push(['native', -1, v.call_value / 1e6, hexToTron(v.contract_address)]);
+        for (const it of x.internal_transactions || []) {
+          const q = +it.data?.call_value?._ || 0; if (!q || it.data?.rejected) continue;
+          const from = hexToTron(it.from_address), to = hexToTron(it.to_address);
+          if (to === me && from !== me) tx.legs.push(['native', 1, q / 1e6, from]);
+          else if (from === me && to !== me) tx.legs.push(['native', -1, q / 1e6, to]);
+        }
       }
     });
+    S.intRound = 1;
   } catch (e) { warn('Tron historial: ' + e.message); }
   log(`Tron ${w.id}: ${Object.keys(S.txs).length} transacciones`);
 
