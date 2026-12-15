@@ -81,7 +81,11 @@ export async function rpc(urls, method, params, tries = 5) {
       if (j.error) {
         const msg = String(j.error.message || JSON.stringify(j.error));
         const rate = /rate|too many|429|request limit/i.test(msg) && !/range|spans|blocks/i.test(msg);
-        const retry = rate || (/timeout|busy|limit/i.test(msg) && !/range|spans|blocks/i.test(msg));
+        // "block not found" / "header not found": load-balanced RPCs (mainnet.base.org) give the head from one node and
+        // send the next call to a node a block behind. 2026-12-15: 25/40 head reads failed, all 25 worked 1.5 s later;
+        // without the retry Base warned "historial incompleto" in ~40% of runs.
+        const lagging = /block not found|header not found|unknown block/i.test(msg);
+        const retry = rate || lagging || (/timeout|busy|limit/i.test(msg) && !/range|spans|blocks/i.test(msg));
         if (rate) rateLimited[host(url)] = (rateLimited[host(url)] || 0) + 1;
         throw Object.assign(new Error(msg.slice(0, 160)), { retry, rate, rpcError: true });
       }
