@@ -847,7 +847,12 @@ const data = {
   if (dayEnds.slice(-2).some((e) => Math.abs(dailyBreak[e.d].ajuste || 0) > tol)) findings.push({ id: 'ajuste-dia', level: 'aviso', msg: 'El desglose de un día reciente no cierra con lo que midió el NAV (diferencia sin atribuir).' });
   // a token that had a price and real value last run must not vanish from the NAV because its price feed failed
   const nowValued = new Set(H.map((h) => h.key));
-  for (const [k, v] of Object.entries(state.valued || {})) if (v >= 50 && !nowValued.has(k) && holdings.some((h) => h.key === k && h.qty > 0)) findings.push({ id: `sin-precio:${TOK[k]?.net || '?'}`, level: 'grave', msg: `Un token con saldo se quedó sin precio en ${TOK[k]?.net || '?'}.` });
+  // a token sold down to dust (< 1 USD, so out of H) still has a price: that is a sale, not a failed price feed
+  // (15/12: an Elysium sale left a few cents of a token and held the page for a day). Only exempt when the price
+  // is there AND the fund's own transactions took the token out since the last published run.
+  const since = (prevPoint?.[0] ?? 0) - 3600e3;
+  const soldOut = (k) => PX[k]?.px > 0 && events.some((e) => e.t >= since && !e.ignored && e.outs?.some(([ok]) => ok === k));
+  for (const [k, v] of Object.entries(state.valued || {})) if (v >= 50 && !nowValued.has(k) && holdings.some((h) => h.key === k && h.qty > 0) && !soldOut(k)) findings.push({ id: `sin-precio:${TOK[k]?.net || '?'}`, level: 'grave', msg: `Un token con saldo (${TOK[k]?.sym || '?'}) se quedó sin precio en ${TOK[k]?.net || '?'}.` });
   state.valued = Object.fromEntries(H.filter((h) => h.val >= 50).map((h) => [h.key, round(h.val, 2)]));
   // sudden jump of the result between two runs (a glitch looks like this; a real move persists): hold once
   if (prevPoint && now - prevPoint[0] < 2 * 3600e3) {
