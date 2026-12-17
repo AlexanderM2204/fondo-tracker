@@ -417,6 +417,19 @@ function buildEvents(c, wallets, S) {
     if (tx.value > 0) { g.outs[nk] = (g.outs[nk] || 0) + tx.value; g.cps.add(tx.to); }
     if (tx.nativeIn > 0) g.ins[nk] = (g.ins[nk] || 0) + tx.nativeIn;
   }
+  // Native coin that arrives in the same block where a token left the wallet, in a transaction the fund did not sign:
+  // the other side of a swap filled by a solver (an intent / limit order). The walk finds the coin by balance, without
+  // its transaction, so it is joined to the token's exit. (16/12 and 17/12 on Base: USDC 1.000 → 0,74 ETH and USDC
+  // 400 → 0,29 ETH were read as a withdrawal plus an entry from an unknown address.)
+  const outAtBlock = new Map();
+  for (const l of Object.values(S.logs)) { const w = byAddr.get(l.from); const g = w && perTx.get(l.tx + '|' + w.id); if (g && !byAddr.has(S.txs[l.tx]?.from)) outAtBlock.set(w.id + '|' + l.block, g); }
+  const joined = new Set();
+  for (const [id, f] of Object.entries(S.inflows)) {
+    if (f.initial || (f.tx && !f.tx.startsWith('0x'))) continue;
+    const g = outAtBlock.get(f.wallet + '|' + f.block);
+    if (!g || (f.tx && f.tx !== g.tx) || Object.keys(g.ins).length || !Object.keys(g.outs).length) continue;
+    g.ins[nk] = (g.ins[nk] || 0) + f.value; if (f.from) g.cps.add(f.from); joined.add(id);
+  }
   const events = [];
   for (const g of perTx.values()) {
     // net out tokens that went both ways in the same tx (routers returning dust)
@@ -428,7 +441,7 @@ function buildEvents(c, wallets, S) {
     events.push({ t: g.t, net: c.net, wallet: g.wallet.id, type, ins, outs, tx: g.tx, cp, feeNative: g.fee || 0, feeKey: nk, label: type === 'swap' ? 'Swap' : type === 'in' ? 'Recibido' : 'Enviado' });
   }
   for (const [id, f] of Object.entries(S.inflows)) {
-    const w = wallets.find((x) => x.id === f.wallet); if (!w) continue;
+    const w = wallets.find((x) => x.id === f.wallet); if (!w || joined.has(id)) continue;
     if (f.tx && perTx.has(f.tx + '|' + w.id) && S.txs[f.tx]?.from === w.address.toLowerCase()) continue;
     events.push({ t: f.t, net: c.net, wallet: w.id, type: 'in', ins: [[nk, f.value]], outs: [], tx: f.tx || null, block: f.block, cp: f.from, label: f.initial ? 'Saldo inicial' : 'Recibido', initial: !!f.initial, id });
   }

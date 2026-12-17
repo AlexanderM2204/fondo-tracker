@@ -24,7 +24,7 @@ export function legValues(e) {
     else V = Math.max(sum(ins), sum(outs));
     return { ins: split(ins, V), outs: split(outs, V), V };
   }
-  if (e.type === 'in' && e.pairOut && e.pairOut.outs.length && grp(e.pairOut.outs[0][0]) !== grp(e.ins[0]?.[0])) return { ins: split(ins, e.pairOut.usd || sum(ins)), outs: [], V: e.pairOut.usd };
+  if (e.type === 'in' && e.pairOut && e.pairOut.outs.length && grp(e.pairOut.outs[0][0]) !== grp(e.ins[0]?.[0])) return { ins: split(ins, (e.pairUsd ?? e.pairOut.usd) || sum(ins)), outs: [], V: e.pairUsd ?? e.pairOut.usd };
   return { ins, outs, V: sum(ins) + sum(outs) };
 }
 
@@ -149,13 +149,13 @@ export function dailyBreakdown({ events, holdings, day0, now, perpFills, funding
   const unreal = unrealPer.map(sumv);
   days.forEach((d, i) => { for (const c of new Set([...Object.keys(unrealPer[i]), ...Object.keys(i ? unrealPer[i - 1] : {})])) addCoin(d, c, (unrealPer[i][c] || 0) - ((i ? unrealPer[i - 1][c] : 0) || 0)); });
 
-  // bridge costs: what was lost between leaving one wallet/network and arriving at another (same token)
+  // bridge costs: what was lost (pairUsd: a piece's share of an exit that arrived in several pieces) between leaving one wallet/network and arriving at another (same token)
   const bridgeBy = {};
   for (const e of events) {
     if (!e.pairOut || e.ignored) continue;
     const a = grp(e.pairOut.outs[0]?.[0]), b = grp(e.ins[0]?.[0]);
     const same = a === b || (isStableGroup(a) && isStableGroup(b)); // USDT on Solana → USDC on Arbitrum is still a dollar bridge
-    if (same) { const d = dayKey(e.t); bridgeBy[d] = (bridgeBy[d] || 0) + (e.usd || 0) - (e.pairOut.usd || 0); }
+    if (same) { const d = dayKey(e.t); bridgeBy[d] = (bridgeBy[d] || 0) + (e.usd || 0) - ((e.pairUsd ?? e.pairOut.usd) || 0); }
   }
   // protocol positions: what went in (−) and came back (+) each day
   const protoBy = {};

@@ -304,6 +304,23 @@ if (CAPITAL) {
     if (i.matched || o.matched) continue;
     o.matched = i.matched = true; o.internal = i.internal = true; i.pair = o.net; o.pair = i.net; i.pairOut = o; o.pairIn = i;
   }
+  // One exit that arrives in several pieces on one network: a bridge that pays out in parts, or native coin delivered
+  // without a readable transfer and found by balance at different runs. (17/12: 6.000 USDT left Solana and arrived on
+  // Robinhood Chain as ETH read in 3 pieces; with no pair the pieces counted as new capital and the exit as a protocol.)
+  // Each piece carries its share of the exit's value (pairUsd), so cost basis and bridge cost add up to the exit.
+  for (const o of outs) {
+    if (o.matched || o.usd < 50) continue;
+    const tol = Math.max(3, 0.03 * o.usd), byDest = {};
+    for (const i of ins) if (!i.matched && !(i.net === o.net && i.wallet === o.wallet) && i.t >= o.t - 120e3 && i.t <= o.t + (i.inferred ? 6 : 2) * 3600e3) (byDest[i.net + '|' + i.wallet] ||= []).push(i);
+    for (const list of Object.values(byDest)) {
+      let sum = 0; const got = [];
+      for (const i of list.sort((a, b) => a.t - b.t)) { if (sum + i.usd > o.usd + tol) continue; got.push(i); sum += i.usd; if (Math.abs(sum - o.usd) <= tol) break; }
+      if (got.length < 2 || Math.abs(sum - o.usd) > tol) continue;
+      o.matched = o.internal = true; o.pair = got[0].net; o.pairIn = got[0];
+      for (const i of got) Object.assign(i, { matched: true, internal: true, pair: o.net, pairOut: o, pairUsd: o.usd * i.usd / sum });
+      break;
+    }
+  }
 }
 // Protocol positions: a transaction the fund signed that sends tokens into a protocol (a position, a bet, a vault),
 // or gets them back, with no bridge explaining it, is neither a withdrawal nor an unknown entry. What came back minus
@@ -795,7 +812,7 @@ function capitalRoute() {
   for (const tr of tranches) if (tr.estado === 'recibido' && tr.llegoBlofin) steps.push({ t: tr.fecha + 1, kind: 'deposito-blofin', to: 'BloFin', usd: tr.llegoBlofin, legs: [['USDT', tr.llegoBlofin]], tramo: tr.n });
   for (const i of events.filter((x) => x.pairOut).sort((a, b) => a.t - b.t)) {
     const o = i.pairOut;
-    steps.push({ t: o.t, kind: 'puente', from: o.net, to: i.net, usdOut: round(o.usd || 0, 2), usdIn: round(i.usd || 0, 2), cost: round((i.usd || 0) - (o.usd || 0), 2), outLegs: o.outs.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), inLegs: i.ins.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), txOut: txUrl(o), txIn: txUrl(i), tIn: i.t });
+    steps.push({ t: o.t, kind: 'puente', from: o.net, to: i.net, usdOut: round((i.pairUsd ?? o.usd) || 0, 2), usdIn: round(i.usd || 0, 2), cost: round((i.usd || 0) - ((i.pairUsd ?? o.usd) || 0), 2), outLegs: o.outs.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), inLegs: i.ins.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), txOut: txUrl(o), txIn: txUrl(i), tIn: i.t });
   }
   return steps.sort((a, b) => a.t - b.t);
 }
