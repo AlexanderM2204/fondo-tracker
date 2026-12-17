@@ -140,5 +140,21 @@
     "web": "https://www.unseen.money",
     "x": "https://x.com/unseendotmoney",
     "logo": "logos/tokens/UNSEEN.png?v=1"
+  },
+  "AI": {
+    "name": "Artificial Inu",
+    "cat": "Memecoin",
+    "desc": "Memecoin de la comunidad lanzado en Robinhood Chain a través de LONG, la plataforma de lanzamientos de esa red. Su mercado principal no cotiza contra dólares: se negocia contra NVDA tokenizada (la acción de Nvidia en Robinhood Chain). No tiene relación con Nvidia ni da derechos sobre la acción.",
+    "web": "https://artificialinu.com",
+    "x": "https://x.com/artificiallyinu",
+    "logo": "logos/tokens/AI.png?v=1"
+  },
+  "WQBT": {
+    "name": "Wrapped Qbit",
+    "cat": "Cripto · resistente a cuántica",
+    "desc": "Versión en Ethereum (ERC-20) de Qbit, una moneda propia minada con prueba de trabajo junto a los mineros de Bitcoin, con un máximo de 210 millones y sin preminado. Cada pago se firma con un algoritmo pensado para resistir computadoras cuánticas. En Ethereum se negocia en Uniswap contra USDC.",
+    "web": "https://qbit.org",
+    "x": "https://x.com/QbitDotOrg",
+    "logo": "logos/tokens/WQBT.png?v=1"
   }
 }
