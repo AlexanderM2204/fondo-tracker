@@ -253,7 +253,9 @@ const keyOf = (e, k) => `${e.net}|${e.wallet}|${k}`;
     while (stored.length && sum > Math.max(0, left) + tol) { const x = stored[stored.length - 1]; const cut = Math.min(x.q, sum - Math.max(0, left)); x.q -= cut; sum -= cut; if (x.q <= tol) stored.pop(); }
     for (const x of stored) events.push({ t: x.t, net, wallet, type: 'in', ins: [[key, x.q]], outs: [], tx: null, inferred: true, initial: !!x.first, label: x.first ? 'Saldo inicial' : 'Entrada no rastreada' });
     if (left < 0 && -left * px >= 1) events.push({ t: Date.now() - 60e3, net, wallet, type: 'out', outs: [[key, -left]], ins: [], tx: null, inferred: true, label: 'Salida no rastreada' });
-    if (left < 0 && -left * px >= 50) findings.push({ id: `salida-no-rastreada:${net}`, level: chainSources[net]?.complete === false || /none/.test(chainSources[net]?.source || '') ? 'aviso' : 'grave', msg: `Bajó un saldo en ${net} sin ninguna transacción que lo explique (posible movimiento no leído).` });
+    // notifyAfter 2: a move made while the run is reading shows in the balances (read later) but not yet in the
+    // history (17/12). The run is still held, but Alex is emailed only if the next run sees it too.
+    if (left < 0 && -left * px >= 50) { const lv = chainSources[net]?.complete === false || /none/.test(chainSources[net]?.source || '') ? 'aviso' : 'grave'; findings.push({ id: `salida-no-rastreada:${net}`, notifyAfter: lv === 'grave' ? 2 : 3, level: lv, msg: `Bajó un saldo en ${net} sin ninguna transacción que lo explique (posible movimiento no leído).` }); }
   }
 }
 
