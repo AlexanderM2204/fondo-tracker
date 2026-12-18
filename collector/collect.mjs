@@ -33,12 +33,19 @@ const findings = []; // automatic checks (see lib/checks.mjs)
 const AJUSTES = fs.existsSync(new URL('./ajustes.json', import.meta.url)) ? JSON.parse(fs.readFileSync(new URL('./ajustes.json', import.meta.url), 'utf8')) : {};
 
 // ------------------------------------------------------------------ state
+// Without the previous state the run would rebuild everything from scratch (histories, tranches, chart) and then
+// overwrite the good state with that. So a missing or unreadable state stops the run: nothing is published or saved.
+// Starting from zero on purpose (a first install) needs FRESH_START=1.
 let state = {};
+const fresh = process.env.FRESH_START === '1';
 if (fs.existsSync(STATE_FILE)) {
   try { state = await decryptJSON(JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')), PASSWORD); }
-  catch { warn('No se pudo leer el estado anterior; se empieza de cero'); }
+  catch { if (!fresh) { console.error('ERROR: no se pudo leer el estado anterior; la corrida se detiene para no pisarlo'); process.exit(1); } }
+} else if (!fresh) { console.error('ERROR: falta el estado anterior; la corrida se detiene para no pisarlo'); process.exit(1); }
+if (state.v !== 2) {
+  if (!fresh) { console.error('ERROR: el estado anterior no tiene el formato esperado; la corrida se detiene para no pisarlo'); process.exit(1); }
+  state = { v: 2 };
 }
-if (state.v !== 2) state = { v: 2 };
 state.startMs ||= Date.parse(process.env.HISTORY_START || AJUSTES.inicio || '2026-11-01T00:00:00Z');
 state.hourly ||= []; state.dayEnd ||= {}; state.hl ||= {}; state.evm ||= {}; state.sol ||= {}; state.tron ||= {}; state.inferredIn ||= {}; state.meta ||= {}; state.px ||= {}; state.solMeta ||= {}; state.pxLive ||= {}; state.solPool ||= {};
 // hourly candles used to be stored at their opening time with their closing price (an hour ahead of the time they

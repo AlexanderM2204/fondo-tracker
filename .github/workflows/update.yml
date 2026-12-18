@@ -25,12 +25,19 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      # If GitHub fails for a moment (it answered 503 on 18/12), retry. If the state still can't be fetched the run
+      # stops here: running without it would rebuild everything from zero and overwrite the good state.
       - name: Traer el estado anterior
         run: |
-          if git fetch -q --depth=1 origin estado; then
-            git show FETCH_HEAD:state.enc.json > state.enc.json
-            git show FETCH_HEAD:alertas.json > alertas.json 2>/dev/null || echo "Sin historial de controles todavía"
-          else echo "Sin rama estado: se usa el del repo"; fi
+          for i in 1 2 3 4 5 6; do
+            if git fetch -q --depth=1 origin estado && git show FETCH_HEAD:state.enc.json > state.enc.json && [ -s state.enc.json ]; then
+              git show FETCH_HEAD:alertas.json > alertas.json 2>/dev/null || echo "Sin historial de controles todavía"
+              exit 0
+            fi
+            echo "No se pudo traer el estado (intento $i); se reintenta"; sleep $((i*5))
+          done
+          rm -f state.enc.json
+          echo "::error title=Estado::No se pudo traer el estado anterior; la corrida no sigue para no pisarlo"; exit 1
       - name: Leer wallets y actualizar datos
         id: collect
         run: node collector/collect.mjs
@@ -52,7 +59,13 @@ jobs:
           cp "$GITHUB_WORKSPACE/alertas.json" . 2>/dev/null || true
           git add state.enc.json alertas.json 2>/dev/null || git add state.enc.json
           git -c user.name="tracker-bot" -c user.email="tracker-bot@users.noreply.github.com" commit -q -m "Estado cifrado"
-          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" estado
+          # GitHub sometimes refuses for a moment: retry. If it never goes through, the next run starts from the last
+          # saved state and redoes these minutes, so the run is not marked as failed (no email).
+          for i in 1 2 3 4 5 6; do
+            git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" estado && exit 0
+            echo "No se pudo guardar el estado (intento $i); se reintenta"; sleep $((i*5))
+          done
+          echo "::warning title=Estado::No se pudo guardar el estado; la próxima corrida retoma desde el último guardado"
       - uses: actions/configure-pages@v6
         if: steps.collect.outputs.skip != 'true'
       - uses: actions/upload-pages-artifact@v5
