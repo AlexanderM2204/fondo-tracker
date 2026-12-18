@@ -69,13 +69,32 @@ nav.tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:-2p
 .tip{position:absolute;pointer-events:none;background:#06110F;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12px;white-space:nowrap;transform:translate(-50%,-112%);opacity:0;transition:opacity .1s;z-index:2}
 .donut-wrap{display:grid;grid-template-columns:140px minmax(0,1fr);gap:16px;align-items:center}
 .legend{display:flex;flex-direction:column;gap:9px}
-.lg{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:10px;align-items:center;font-size:13px}
+.lg{display:grid;grid-template-columns:12px minmax(0,1fr) auto 12px;gap:10px;align-items:center;font-size:13px;cursor:pointer;border-radius:8px;padding:5px 6px;margin:-5px -6px;color:inherit}
+@media (hover:hover){.lg:hover{background:rgba(255,255,255,.03)}}
+.lg:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.lg[aria-expanded="true"]{background:var(--panel-2)}
+.lg .chev{color:var(--fg-3);font-size:11px;transition:transform .15s}
+.lg[aria-expanded="true"] .chev{transform:rotate(90deg)}
+#donut circle[data-b]{cursor:pointer;transition:opacity .15s}
+#donut.sel circle[data-b]:not(.on){opacity:.28}
+.adet{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+.adet .ah{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:4px}
+.adet .ah b{font-weight:600;font-size:13px}
+.ar{display:grid;grid-template-columns:28px minmax(0,1fr) auto 52px;gap:10px;align-items:center;font-size:12.5px;padding:7px 4px;border-bottom:1px solid var(--line);border-radius:6px}
+.ar:last-child{border-bottom:none}
+.ar[data-tok],.ar[data-go]{cursor:pointer}
+@media (hover:hover){.ar[data-tok]:hover,.ar[data-go]:hover{background:rgba(255,255,255,.02)}}
+.ar .sub{color:var(--fg-3);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ar .num{text-align:right}
+.stack{display:flex;height:8px;background:var(--bg);border-radius:4px;overflow:hidden;gap:1px}
+.stack span{height:100%}
+.br .nm{min-width:0}.br .nm small{display:block;color:var(--fg-3);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lg small{display:block;color:var(--fg-3);font-size:11.5px;font-family:var(--mono)}
 .sw{width:10px;height:10px;border-radius:3px}
 .lg .pct{color:var(--fg-2);width:50px;text-align:right}
 .subh{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-3);margin:18px 0 8px}
 .bars{display:flex;flex-direction:column;gap:8px}
-.br{display:grid;grid-template-columns:22px 110px 1fr 64px;gap:10px;align-items:center;font-size:12.5px}
+.br{display:grid;grid-template-columns:22px 120px 1fr 92px;gap:10px;align-items:center;font-size:12.5px}
 .track{height:8px;background:var(--bg);border-radius:4px;overflow:hidden}
 .fill{height:100%;background:#6FA88A;border-radius:4px}
 .tw{overflow-x:auto}
@@ -228,7 +247,7 @@ td a.ext{color:var(--fg-3);text-decoration:none;font-size:12px}
 .sumline{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:12.5px;color:var(--fg-2);margin-bottom:10px}
 .sumline b{font-family:var(--mono);font-weight:500}
 @media (max-width:640px){.pb{grid-template-columns:minmax(0,1fr) 84px 62px}.pb .pbt{display:none}}
-@media (max-width:480px){.kpi .val{font-size:19px}.kpi.hero .val{font-size:25px}.br{grid-template-columns:22px 90px 1fr 52px}.search{width:100%}}
+@media (max-width:480px){.kpi .val{font-size:19px}.kpi.hero .val{font-size:25px}.br{grid-template-columns:22px 92px 1fr 78px}.ar{grid-template-columns:28px minmax(0,1fr) auto}.ar .pc{display:none}.search{width:100%}}
 /* ---- iPad / tablets and touch screens ---- */
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{-webkit-tap-highlight-color:transparent}
@@ -320,9 +339,11 @@ body.noscroll{overflow:hidden}
         <div class="chart" id="chart"><svg id="svg" role="img" aria-label="Evolución del fondo"></svg><div class="tip" id="tip"></div></div><div class="legend2" id="chartLegend" hidden></div>
       </div>
       <div class="panel">
-        <div class="ph"><h2>Distribución</h2><span class="hint">por bloque</span></div>
+        <div class="ph"><h2>Distribución</h2><span class="hint">tocá un bloque para ver qué tiene</span></div>
         <div class="donut-wrap"><svg id="donut" viewBox="0 0 150 150" width="140" height="140" role="img" aria-label="Distribución por bloque"></svg><div class="legend" id="allocLegend"></div></div>
-        <div class="subh">Por red</div>
+        <div class="adet" id="allocDet" hidden></div>
+        <div class="subh">Dónde está guardado</div>
+        <div class="hint" style="margin:-4px 0 10px">La red es solo el lugar donde está cada activo, no una inversión en esa red. Los colores son los bloques de arriba.</div>
         <div class="bars" id="netBars"></div>
       </div>
     </div>
@@ -483,15 +504,44 @@ function renderKpis(){
   document.getElementById('kpis').innerHTML=k.map(x=>`<div class="kpi ${x.cls||''}"><div class="lbl">${x.lbl}</div><div class="val num">${x.val}</div><div class="sub num">${x.sub}</div></div>`).join('');
 }
 
+let allocSel=null;
 function renderAlloc(){
   const B=D.byBlock, C=2*Math.PI*56; let off=0, s='';
-  BLOCKS.forEach(b=>{const f=(B[b.id]||0)/NAV; if(f<=0) return; s+=`<circle cx="75" cy="75" r="56" fill="none" stroke="${b.c}" stroke-width="18" stroke-dasharray="${Math.max(0,f*C-2)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 75 75)"><title>${b.name}: ${fmt(f*100,1)}%</title></circle>`; off+=f*C;});
+  BLOCKS.forEach(b=>{const f=(B[b.id]||0)/NAV; if(f<=0) return; s+=`<circle data-b="${b.id}" class="${allocSel===b.id?'on':''}" cx="75" cy="75" r="56" fill="none" stroke="${b.c}" stroke-width="${allocSel===b.id?22:18}" stroke-dasharray="${Math.max(0,f*C-2)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 75 75)"><title>${b.name}: ${fmt(f*100,1)}%</title></circle>`; off+=f*C;});
   s+=`<text x="75" y="70" text-anchor="middle" fill="#73897F" font-size="10" font-family="IBM Plex Sans,sans-serif">NAV</text><text x="75" y="88" text-anchor="middle" fill="#EAF2EC" font-size="15" font-family="IBM Plex Mono,monospace">${NAV>=1000?fmt(NAV/1000,1)+'k':fmt(NAV,0)}</text>`;
-  document.getElementById('donut').innerHTML=s;
-  document.getElementById('allocLegend').innerHTML=BLOCKS.map(b=>`<div class="lg"><span class="sw" style="background:${b.c}"></span><span>${b.name}<small>${usd(B[b.id]||0)}</small></span><span class="num pct">${fmt((B[b.id]||0)/NAV*100,1)}%</span></div>`).join('');
-  const maxN=D.nets[0]?.val||1;
-  document.getElementById('netBars').innerHTML=D.nets.map(n=>`<div class="br">${chainBadge(n.net)}<span>${esc(n.net)}</span><div class="track"><div class="fill" style="width:${n.val/maxN*100}%;background:${CHAINS[n.net]?.c||'#6FA88A'}"></div></div><span class="num" style="text-align:right">${fmt(n.val/NAV*100,1)}%</span></div>`).join('');
+  const dn=document.getElementById('donut'); dn.innerHTML=s; dn.classList.toggle('sel',!!allocSel);
+  document.getElementById('allocLegend').innerHTML=BLOCKS.map(b=>`<div class="lg" role="button" tabindex="0" data-b="${b.id}" aria-expanded="${allocSel===b.id}"><span class="sw" style="background:${b.c}"></span><span>${b.name}<small>${usd(B[b.id]||0)}</small></span><span class="num pct">${fmt((B[b.id]||0)/NAV*100,1)}%</span><span class="chev" aria-hidden="true">›</span></div>`).join('');
+  renderAllocDet();
+  // where each block sits: one stacked bar per network, coloured by block (a network is a place, not an asset)
+  const per={}; const add=(net,b,v)=>{if(!(v>0))return; const x=(per[net]||={tot:0,b:{},toks:new Set()}); x.b[b]=(x.b[b]||0)+v; x.tot+=v;};
+  TOK.forEach(t=>(t.per||[]).forEach(p=>{add(p.net,t.block,p.val); if(p.val>=1) per[p.net]?.toks.add(t.sym)}));
+  if(B.perps>0){ add('Hyperliquid','perps',B.perps); per.Hyperliquid?.toks.add('perps'); }
+  const rows=D.nets.map(n=>({net:n.net,val:n.val,...(per[n.net]||{tot:0,b:{},toks:new Set()})})).filter(n=>n.val>=0.5);
+  const maxN=Math.max(1,...rows.map(n=>n.val));
+  document.getElementById('netBars').innerHTML=rows.map(n=>{const k=n.tot>0?n.val/n.tot:0; return `<div class="br" title="${esc(BLOCKS.filter(b=>n.b[b.id]).map(b=>`${b.name}: ${usd(n.b[b.id]*k)}`).join(' · '))}">${chainBadge(n.net)}<span class="nm">${esc(n.net)}<small>${esc([...n.toks].join(' · '))}</small></span><div class="track" style="background:none"><div class="stack" style="width:${n.val/maxN*100}%">${BLOCKS.filter(b=>n.b[b.id]>0).map(b=>`<span style="width:${n.b[b.id]/n.tot*100}%;background:${b.c}"></span>`).join('')}</div></div><span class="num" style="text-align:right">${fmt(n.val/NAV*100,1)}% <small class="muted" style="display:block;font-size:11px">${usd(n.val)}</small></span></div>`}).join('');
 }
+function renderAllocDet(){
+  const el=document.getElementById('allocDet'); const b=BLOCKS.find(x=>x.id===allocSel);
+  if(!b){el.hidden=true; el.innerHTML=''; return;}
+  const tot=D.byBlock[b.id]||0; let rows='';
+  if(b.id==='perps'){
+    const acc=D.perpAccounts||[], op=D.openPerps||[];
+    rows=acc.map(a=>`<div class="ar" data-go="perps">${tokLogo('PERPS',{logo:'https://app.hyperliquid.xyz/coins/HYPE.svg'})}<span style="min-width:0"><div>Cuenta ${esc(a.dex||'Hyperliquid')}</div><div class="sub">margen + resultado abierto · Hyperliquid</div></span><span class="num">${usd(a.accountValue,2)}</span><span class="num muted pc">${tot>0?fmt(a.accountValue/tot*100,1)+'%':''}</span></div>`).join('')
+      + (op.length?`<div class="subh" style="margin:12px 0 2px">Posiciones abiertas</div>`+op.map(p=>`<div class="ar" data-go="perps">${tokLogo(p.name,{logo:p.logo})}<span style="min-width:0"><div>${esc(p.name)} <span class="muted">${p.side==='short'?'short':'long'} ${fmt(p.lev||0,0)}x</span></div><div class="sub">tamaño ${usd(p.notional)} · ${esc(p.venue||'')}</div></span><span class="num ${cls(p.pnl)}">${sgn(p.pnl,2)}</span><span class="num muted pc"></span></div>`).join(''):'<div class="muted" style="font-size:12.5px;padding:6px 4px">Sin posiciones abiertas.</div>')
+      + `<div class="muted" style="font-size:11.5px;margin-top:8px">El bloque cuenta lo que vale la cuenta (margen y resultado abierto). El tamaño de cada posición es mayor porque está apalancada.</div>`;
+  } else {
+    const ts=TOK.filter(t=>t.block===b.id&&t.val>=0.01).sort((x,y)=>y.val-x.val);
+    rows=ts.map(t=>`<div class="ar" data-tok="${esc(t.sym)}" tabindex="0" role="button">${tokLogo(t.sym,{logo:t.logo})}<span style="min-width:0"><div>${esc(t.sym)} <span class="muted">${fmt(t.qty,qd(t.qty))}</span></div><div class="sub">${esc(t.name)} · ${esc((t.per||[]).filter(p=>p.val>=0.5).map(p=>p.net).join(', '))}</div></span><span class="num">${usd(t.val,t.val<100?2:0)}</span><span class="num muted pc">${tot>0?fmt(t.val/tot*100,1)+'%':''}</span></div>`).join('')||'<div class="muted" style="font-size:12.5px;padding:6px 4px">No hay activos en este bloque hoy.</div>';
+  }
+  el.innerHTML=`<div class="ah"><b><span class="sw" style="display:inline-block;margin-right:8px;background:${b.c}"></span>${b.name}</b><span class="num muted">${usd(tot)} · ${fmt(tot/NAV*100,1)}% del NAV</span></div>${rows}`;
+  el.hidden=false;
+}
+function pickBlock(id){ allocSel=allocSel===id?null:id; renderAlloc(); }
+document.getElementById('donut').addEventListener('click',e=>{const c=e.target.closest('[data-b]'); if(c) pickBlock(c.dataset.b);});
+document.getElementById('allocLegend').addEventListener('click',e=>{const r=e.target.closest('[data-b]'); if(r) pickBlock(r.dataset.b);});
+document.getElementById('allocLegend').addEventListener('keydown',e=>{const r=e.target.closest('[data-b]'); if(r&&(e.key==='Enter'||e.key===' ')){e.preventDefault(); pickBlock(r.dataset.b);}});
+document.getElementById('allocDet').addEventListener('click',e=>{const r=e.target.closest('[data-tok],[data-go]'); if(!r) return; if(r.dataset.tok) openTok(r.dataset.tok); else go(r.dataset.go);});
+document.getElementById('allocDet').addEventListener('keydown',e=>{const r=e.target.closest('[data-tok]'); if(r&&e.key==='Enter') openTok(r.dataset.tok);});
 
 function renderTop(){
   document.getElementById('topHold').innerHTML=TOK.slice(0,6).map(t=>`<div class="row" data-tok="${esc(t.sym)}" tabindex="0" role="button">${tokLogo(t.sym)}<div><div>${esc(t.sym)}</div><div class="muted" style="font-size:11px">${esc(t.name)}</div></div><span class="num">${usd(t.val)}</span><span class="num ${cls(t.ch)}" style="width:62px;text-align:right">${t.ch?sgn(t.ch,2,'%'):'—'}</span></div>`).join('')||'<div class="empty-note">Sin tenencias.</div>';

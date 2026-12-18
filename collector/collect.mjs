@@ -501,6 +501,7 @@ if (!state.seriesFix1) {
   state.hourly.sort((a, b) => a[0] - b[0]);
   state.seriesFix1 = true;
 }
+const filledT = new Set(); // chart points that fill a hole of the measured series (see below)
 {
   // reconstruct non-Hyperliquid balances backwards from today's, and value them with historical prices
   const curPos = {};
@@ -542,8 +543,29 @@ if (!state.seriesFix1) {
     recon.push([t, round(v, 2)]);
   }
   recon.reverse();
+  const reconAt = (t) => { let a = null; for (const p of recon) { if (p[0] <= t) a = p; else return a ? a[1] + (p[1] - a[1]) * (t - a[0]) / (p[0] - a[0]) : null; } return a?.[1] ?? null; };
+  // Holes in the measured series: runs that were held by a grave check store no point (15-16/12: 22 h while Elysium
+  // was held), and the chart drew a straight line across. They are filled with the reconstruction (balances × prices
+  // of each hour), shifted so it meets the measured points at both ends. Only for the chart; nothing is stored.
+  const filled = [];
+  for (let i = 0; i < state.hourly.length; i++) {
+    const a = state.hourly[i], b = state.hourly[i + 1]; filled.push(a);
+    if (!b || b[0] - a[0] <= 90 * 60e3 || flows.some((f) => f.t > a[0] && f.t <= b[0])) continue;
+    const ra = reconAt(a[0]), rb = reconAt(b[0]); if (ra == null || rb == null) continue;
+    const oa = a[1] - ra, ob = b[1] - rb;
+    for (const [t, v] of recon) if (t > a[0] + 30 * 60e3 && t < b[0] - 30 * 60e3) { filled.push([t, round(v + oa + (ob - oa) * (t - a[0]) / (b[0] - a[0]), 2)]); filledT.add(t); }
+  }
+  // Audit of the measured points against the reconstruction (last 8 days, hourly grid): a measured point far from it
+  // while its neighbours agree is a reading the tracker got wrong. Kept in the (encrypted) data to look at; counted in the log.
+  const aud = [];
+  for (const [t, v] of state.hourly) {
+    if (t < now - 8 * 864e5) continue;
+    const r = reconAt(t); if (r == null) continue;
+    aud.push([t, round(v, 2), round(r, 2)]);
+  }
+  state.audit = aud;
   // the reconstructed part has the same problem where money was crossing a bridge at a grid point (points 4 h apart)
-  state.series = despike(recon.filter(([t]) => t < firstHourly - 30 * 60e3), 9 * 3600e3, 0.5).concat(state.hourly).filter(([t]) => t >= day0 - 3600e3);
+  state.series = despike(recon.filter(([t]) => t < firstHourly - 30 * 60e3), 9 * 3600e3, 0.5).concat(filled).filter(([t]) => t >= day0 - 3600e3);
   state.day0 = day0;
 }
 // ------------------------------------------------------------------ PnL by token and daily breakdown
@@ -611,6 +633,25 @@ const dayEnds = (() => {
   const knots = [[DAY0, 0], ...dayEnds.filter((e) => e.t < firstReal).map((e) => [e.t, e.end - (rawAt(e.t) ?? e.end)]), [firstReal, 0]];
   const offAt = (t) => { for (let i = 1; i < knots.length; i++) if (t <= knots[i][0]) { const [a, oa] = knots[i - 1], [b, ob] = knots[i]; return b > a ? oa + (ob - oa) * (t - a) / (b - a) : ob; } return 0; };
   state.series = state.series.map(([t, v]) => (t < firstReal ? [t, round(v + offAt(t), 2)] : [t, v]));
+  // the same for each filled hole: it already meets the measured points at both ends; it is also pinned to the day
+  // ends that fall inside it, so the chart and the calendar agree there
+  const S2 = state.series;
+  for (let i = 1; i < S2.length; i++) {
+    if (!filledT.has(S2[i][0])) continue;
+    let j = i; while (j + 1 < S2.length && filledT.has(S2[j + 1][0])) j++;
+    const a = S2[i - 1], b = S2[j + 1];
+    if (b) {
+      const seg = S2.slice(i, j + 1);
+      const kn = [[a[0], 0], ...dayEnds.filter((e) => e.t > a[0] && e.t < b[0]).map((e) => { const p = seg.find((q) => q[0] === e.t); return p ? [e.t, e.end - p[1]] : null; }).filter(Boolean), [b[0], 0]];
+      for (let k = i; k <= j; k++) {
+        const t = S2[k][0]; let o = 0;
+        for (let m = 1; m < kn.length; m++) if (t <= kn[m][0]) { const [x0, y0] = kn[m - 1], [x1, y1] = kn[m]; o = x1 > x0 ? y0 + (y1 - y0) * (t - x0) / (x1 - x0) : y1; break; }
+        S2[k] = [t, round(S2[k][1] + o, 2)];
+      }
+    }
+    i = j;
+  }
+  if (filledT.size) log(`Gráfico: ${filledT.size} punto(s) reconstruidos donde faltaban lecturas`);
 }
 { const lb = dailyBreak[dayEnds[dayEnds.length - 1]?.d]; if (lb && Math.abs(lb.ajuste) > 25) log(`Desglose diario: ${round(lb.ajuste, 2)} USD de hoy sin atribuir a un activo (revisar si falta un movimiento)`); }
 const series = state.series.map(([t, v]) => [t, v, round(aportesUntil(t), 2)]);
@@ -837,7 +878,7 @@ const data = {
   // realized only, per day: closed perps (net of fees and funding) + spot sales at their average cost + gas + bridges
   realizedDaily: Object.fromEntries(Object.keys(dailyBreak).map((d) => { const tk = positions.byDay[d] || {}; const v = (dailyBreak[d].perps.realized || 0) + (dailyBreak[d].perps.funding || 0) + Object.values(tk).reduce((a, x) => a + x, 0) + (dailyBreak[d].puentes || 0); return [d, { total: round(v, 2), perps: round((dailyBreak[d].perps.realized || 0) + (dailyBreak[d].perps.funding || 0), 2), tokens: Object.fromEntries(Object.entries(tk).filter(([, x]) => Math.abs(x) >= 0.5).map(([g, x]) => [g, round(x, 2)])), otros: dailyBreak[d].puentes || 0 }]; })), perf: perfOut, risk: { ...riskOut, alerts: [] }, // no alerts on the page
   tokens, perpAccounts, openPerps, closedPerps: closed.slice(0, 500),
-  txs, series, daily, flows: flows.map((f) => ({ ...f, usd: round(f.usd, 2) })),
+  txs, series, daily, flows: flows.map((f) => ({ ...f, usd: round(f.usd, 2) })), seriesAudit: state.audit,
   nets: Object.values(nets).map((n) => ({ net: n.net, val: n.val, tokens: [...n.tokens], perps: !!n.perps })).sort((a, b) => b.val - a.val),
   wallets: walletOut, logos: extraLogos, warnings,
   timings: timings.map((x) => ({ ...x })),
