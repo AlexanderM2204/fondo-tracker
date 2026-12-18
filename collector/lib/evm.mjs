@@ -28,6 +28,10 @@ const hex = (n) => '0x' + n.toString(16);
 const h64 = (n) => n.toString(16).padStart(64, '0');
 const big = (h) => BigInt(h && h !== '0x' ? h : '0x0');
 const nativeKey = (c) => `${c.net}|native`;
+// One id per transfer whatever the source: Blockscout gives the log index in decimal ("364"), the RPC in hex ("0x16c").
+// With two formats the same transfer was stored twice when Ethereum switched source (18/12: WQBT sold for 1.546,80
+// USDC read as 3.093,60, and the balance check then invented a 1.546,80 USDC "withdrawal" to make up for it).
+const lid = (tx, idx) => `${String(tx).toLowerCase()}|${Number(idx)}`;
 
 function encAggregate3(calls) {
   const n = calls.length; let head = '', off = n * 32;
@@ -158,6 +162,19 @@ export async function priceKeys(c, keys) {
 export async function evmHistory(c, wallets, S, opts) {
   const me = new Set(wallets.map((w) => w.address.toLowerCase()));
   S.logs ||= {}; S.txs ||= {}; S.walk ||= {}; S.inflows ||= {}; S.tok ||= {};
+  // state saved before ids were unified: merge copies of the same transfer, and drop the balance-only entries that
+  // were made up to cancel a copy (same token, same block)
+  if (!S.lid) {
+    const fixed = {}, dupAt = new Set();
+    for (const [id, l] of Object.entries(S.logs)) {
+      if (id.startsWith('bal|')) { fixed[id] = l; continue; }
+      const k = lid(l.tx, id.split('|')[1]);
+      if (fixed[k]) { dupAt.add(l.token + '|' + l.block); fixed[k] = { ...l, ...fixed[k], t: fixed[k].t || l.t }; } else fixed[k] = l;
+    }
+    for (const [id, l] of Object.entries(fixed)) if (l.byBalance && dupAt.has(l.token + '|' + l.block)) delete fixed[id];
+    if (dupAt.size) log(`${c.net}: ${dupAt.size} transferencia(s) leída(s) dos veces, unificadas`);
+    S.logs = fixed; S.lid = 1;
+  }
   let complete = true, source = 'none';
   const head = parseInt(await rpc(c.rpc, 'eth_blockNumber', []), 16);
 
@@ -180,7 +197,7 @@ export async function evmHistory(c, wallets, S, opts) {
         calls += 2;
         for (const l of got) {
           if (l.topics.length !== 3) continue; // ERC-721 has 4 topics
-          const id = `${l.transactionHash}|${l.logIndex}`;
+          const id = lid(l.transactionHash, l.logIndex);
           S.logs[id] = { tx: l.transactionHash, block: parseInt(l.blockNumber, 16), token: l.address.toLowerCase(), from: '0x' + l.topics[1].slice(26), to: '0x' + l.topics[2].slice(26), raw: big(l.data === '0x' ? '0x0' : l.data.slice(0, 66)).toString() };
         }
         S.cursor = to;
@@ -210,7 +227,7 @@ export async function evmHistory(c, wallets, S, opts) {
           if (l.topics?.[0] !== TRANSFER || l.topics.length !== 3) continue;
           const from = '0x' + l.topics[1].slice(26).toLowerCase(), to = '0x' + l.topics[2].slice(26).toLowerCase();
           if (!me.has(from) && !me.has(to)) continue;
-          S.logs[`${h}|${l.logIndex}`] ||= { tx: h, block: parseInt(l.blockNumber, 16), t: tx.t, token: l.address.toLowerCase(), from, to, raw: big(l.data === '0x' ? '0x0' : l.data.slice(0, 66)).toString() };
+          S.logs[lid(h, l.logIndex)] ||= { tx: h, block: parseInt(l.blockNumber, 16), t: tx.t, token: l.address.toLowerCase(), from, to, raw: big(l.data === '0x' ? '0x0' : l.data.slice(0, 66)).toString() };
         }
         tx.rc = true;
       } catch (e) { warn(`${c.net} tokens de una transacción propia: ${e.message}`); complete = false; }
@@ -252,11 +269,11 @@ async function blockscoutHistory(c, w, S) {
   };
   try {
     await crawl('token-transfers?type=ERC-20', (it) => {
-      const id = `${it.transaction_hash}|${it.log_index}`;
-      if (S.logs[id]) return 'known';
+      const id = lid(it.transaction_hash, it.log_index);
+      if (S.logs[id]?.bs) return 'known';
       const tk = it.token || {}, addr = (tk.address_hash || tk.address || '').toLowerCase();
       S.tok[addr] ||= { sym: tk.symbol || '?', name: tk.name || tk.symbol || '?', dec: parseInt(tk.decimals || '18', 10), logo: tk.icon_url };
-      S.logs[id] = { tx: it.transaction_hash, block: it.block_number, t: Date.parse(it.timestamp), token: addr, from: it.from?.hash?.toLowerCase(), to: it.to?.hash?.toLowerCase(), raw: it.total?.value || '0' };
+      S.logs[id] = { bs: true, tx: it.transaction_hash, block: it.block_number, t: Date.parse(it.timestamp), token: addr, from: it.from?.hash?.toLowerCase(), to: it.to?.hash?.toLowerCase(), raw: it.total?.value || '0' };
     });
     await crawl('transactions', (it) => {
       if (S.txs[it.hash]?.bs) return 'known';
@@ -285,7 +302,7 @@ async function tokenWalk(c, wallets, S, opts) {
     if (l.topics?.[0] !== TRANSFER || l.topics.length !== 3) return false;
     const from = '0x' + l.topics[1].slice(26).toLowerCase(), to = '0x' + l.topics[2].slice(26).toLowerCase();
     if (!mine.has(from) && !mine.has(to)) return false;
-    S.logs[`${l.transactionHash}|${l.logIndex}`] ||= { tx: l.transactionHash, block, token: l.address.toLowerCase(), from, to, raw: big(l.data === '0x' ? '0x0' : l.data.slice(0, 66)).toString() };
+    S.logs[lid(l.transactionHash, l.logIndex)] ||= { tx: l.transactionHash, block, token: l.address.toLowerCase(), from, to, raw: big(l.data === '0x' ? '0x0' : l.data.slice(0, 66)).toString() };
     return true;
   };
   for (const w of wallets) {
