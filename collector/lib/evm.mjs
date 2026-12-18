@@ -6,11 +6,11 @@ import { rpc, getJSON, warn, log, sleep, historyTimeLeft } from './http.mjs';
 import { reg, groupOf, PX, dexscreener, geckoterminalPrices, hlPerpPx, hlSpotPx } from './tokens.mjs';
 
 export const CHAINS = [
-  { net: 'Ethereum', id: 1, native: 'ETH', rpc: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'], bs: 'https://eth.blockscout.com', cg: 'ethereum', ds: 'ethereum', gt: 'eth', expl: 'https://etherscan.io' },
+  { net: 'Ethereum', id: 1, native: 'ETH', rpc: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'], bs: 'https://eth.blockscout.com', archive: 'https://eth.drpc.org', cg: 'ethereum', ds: 'ethereum', gt: 'eth', expl: 'https://etherscan.io' },
   { net: 'Base', id: 8453, native: 'ETH', rpc: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'], bs: 'https://base.blockscout.com', archive: 'https://mainnet.base.org', cg: 'base', ds: 'base', gt: 'base', expl: 'https://basescan.org' },
   { net: 'Arbitrum', id: 42161, native: 'ETH', rpc: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum-one-rpc.publicnode.com'], bs: 'https://arbitrum.blockscout.com', logs: { url: 'https://arb1.arbitrum.io/rpc', span: 30000 }, archive: 'https://arbitrum.gateway.tenderly.co', cg: 'arbitrum-one', ds: 'arbitrum', gt: 'arbitrum', expl: 'https://arbiscan.io' },
   { net: 'BSC', id: 56, native: 'BNB', rpc: ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.bnbchain.org'], archive: 'https://bsc-mainnet.public.blastapi.io', cg: 'binance-smart-chain', ds: 'bsc', gt: 'bsc', expl: 'https://bscscan.com' },
-  { net: 'Robinhood Chain', id: 4663, native: 'ETH', rpc: ['https://rpc.mainnet.chain.robinhood.com'], balRpc: ['https://robinhood-rpc.publicnode.com', 'https://robinhood.drpc.org'], bs: 'https://robinhoodchain.blockscout.com', logs: { url: 'https://rpc.mainnet.chain.robinhood.com', span: 30000, maxCalls: 240 }, cg: 'robinhood', ds: 'robinhood', gt: 'robinhood', expl: 'https://robinhoodchain.blockscout.com' },
+  { net: 'Robinhood Chain', id: 4663, native: 'ETH', rpc: ['https://rpc.mainnet.chain.robinhood.com'], balRpc: ['https://robinhood-rpc.publicnode.com', 'https://robinhood.drpc.org'], bs: 'https://robinhoodchain.blockscout.com', logs: { url: 'https://rpc.mainnet.chain.robinhood.com', span: 30000, maxCalls: 240 }, archive: 'https://robinhood.drpc.org', cg: 'robinhood', ds: 'robinhood', gt: 'robinhood', expl: 'https://robinhoodchain.blockscout.com' },
   { net: 'HyperEVM', id: 999, native: 'HYPE', rpc: ['https://rpc.hyperliquid.xyz/evm', 'https://hyperliquid-rpc.publicnode.com'], logs: { url: 'https://hyperliquid-rpc.publicnode.com', span: 50000 }, archive: 'https://hyperliquid-rpc.publicnode.com', cg: 'hyperevm', ds: 'hyperevm', gt: 'hyperevm', expl: 'https://hyperevmscan.io',
     extra: ['0x5555555555555555555555555555555555555555', '0xb88339cb7199b77e23db6e890353e22632ba630f', '0xb8ce59fc3717ada4c02eadf9682a9e934f625ebb', '0xfd739d4e423301ce9385c1fb8850539d657c296d'] },
   { net: 'Elysium', id: 99901, native: 'HYPE', rpc: ['https://rpc.elysium.kinetiq.xyz'], balRpc: ['https://elysium-rpc.publicnode.com', 'https://elysium.drpc.org'], logs: { url: 'https://rpc.elysium.kinetiq.xyz', span: 5000000 }, archive: 'https://rpc.elysium.kinetiq.xyz', ds: 'elysium', gt: 'elysium', expl: 'https://elysium.kinetiq.xyz' },
@@ -189,6 +189,10 @@ export async function evmHistory(c, wallets, S, opts) {
     if (S.cursor < lhead) { complete = false; warn(`${c.net}: historial en progreso (bloques pendientes: ${(lhead - S.cursor).toLocaleString('es-AR')}); se completa en las próximas horas`); }
   }
 
+  // Native coin that arrives inside a contract call (a swap paid in ETH, a bridge) leaves no Transfer log: only
+  // Blockscout (internal transactions) or the balance walk see it. A network with neither is marked incomplete, so
+  // an exit it cannot pair is an aviso and never a silent "withdrawal" (17/12, Robinhood Chain: AI sold for ETH).
+  if (!c.archive && source !== 'blockscout') { complete = false; warn(`${c.net}: sin fuente para movimientos nativos (ni Blockscout ni nodo de archivo)`); }
   if (c.archive && source !== 'blockscout') {
     source += '+walk';
     for (const w of wallets) { try { await nativeWalk(c, w, S, opts); } catch (e) { warn(`${c.net} movimientos nativos: ${e.message}`); complete = false; } }
@@ -440,9 +444,24 @@ function buildEvents(c, wallets, S) {
     const cp = [...g.cps].find(Boolean) || null;
     events.push({ t: g.t, net: c.net, wallet: g.wallet.id, type, ins, outs, tx: g.tx, cp, feeNative: g.fee || 0, feeKey: nk, label: type === 'swap' ? 'Swap' : type === 'in' ? 'Recibido' : 'Enviado' });
   }
+  // The same coin can be found twice when a network changes source (Blockscout one run, the walk the next): the walk
+  // finds it by block (id "wallet|block"), Blockscout by transaction. The one with the transaction wins.
+  const byTxSource = new Set(Object.entries(S.inflows).filter(([id, f]) => !/^[^|]+\|\d+$/.test(id) && !f.initial).map(([, f]) => f.wallet + '|' + f.block));
   for (const [id, f] of Object.entries(S.inflows)) {
     const w = wallets.find((x) => x.id === f.wallet); if (!w || joined.has(id)) continue;
-    if (f.tx && perTx.has(f.tx + '|' + w.id) && S.txs[f.tx]?.from === w.address.toLowerCase()) continue;
+    if (/^[^|]+\|\d+$/.test(id) && !f.initial && byTxSource.has(f.wallet + '|' + f.block)) continue;
+    // native coin paid back inside the wallet's own transaction (a token sold for ETH through a router, a bridge
+    // refund) is the other side of that transaction, not a separate entry. The walk already adds it as nativeIn.
+    if (f.tx && perTx.has(f.tx + '|' + w.id) && S.txs[f.tx]?.from === w.address.toLowerCase()) {
+      const g = perTx.get(f.tx + '|' + w.id);
+      if (!(S.txs[f.tx].nativeIn > 0)) { const ev = events.find((e) => e.tx === f.tx && e.wallet === w.id); if (ev) {
+        let q = f.value; const o = ev.outs.find(([x]) => x === nk); // a router returning part of the ETH sent
+        if (o) { const d = Math.min(o[1], q); o[1] -= d; q -= d; if (o[1] <= 0) ev.outs.splice(ev.outs.indexOf(o), 1); }
+        if (q > 0) { const k = ev.ins.find(([x]) => x === nk); if (k) k[1] += q; else ev.ins.push([nk, q]); }
+        ev.type = ev.ins.length && ev.outs.length ? 'swap' : ev.ins.length ? 'in' : 'out'; ev.label = ev.type === 'swap' ? 'Swap' : ev.type === 'in' ? 'Recibido' : 'Enviado';
+      } else if (g) events.push({ t: g.t, net: c.net, wallet: w.id, type: 'in', ins: [[nk, f.value]], outs: [], tx: f.tx, cp: f.from, feeNative: 0, feeKey: nk, label: 'Recibido' }); }
+      continue;
+    }
     events.push({ t: f.t, net: c.net, wallet: w.id, type: 'in', ins: [[nk, f.value]], outs: [], tx: f.tx || null, block: f.block, cp: f.from, label: f.initial ? 'Saldo inicial' : 'Recibido', initial: !!f.initial, id });
   }
   return events;
