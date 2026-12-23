@@ -100,8 +100,10 @@ export function hlSpotPx(name) {
 // older than 60 days are thinned, except those next to a day end or to a move of the fund (the entry price of a
 // tranche or a swap must not change with time).
 const HOUR = 3600e3;
-let CACHE = {}, FIXED = {}, KEEP = [];
-export function useHistoryCache(obj, fixed = {}) { CACHE = obj; FIXED = fixed; }
+let CACHE = {}, FIXED = {}, KEEP = [], SRC = {};
+export function useHistoryCache(obj, fixed = {}, src = {}) { CACHE = obj; FIXED = fixed; SRC = src; }
+// where each token's history comes from and how much of it there is (goes in the encrypted data, to look at)
+export const historyInfo = (key) => { const t = TOK[key], p = CACHE[key] || [], s = t && histSource(t); return { sym: t?.sym, net: t?.net, src: s ? (s.kind === 'hl' ? 'hl:' + s.coin : s.kind) : null, pool: t?.pool || null, n: p.length, a: p[0]?.[0], b: p[p.length - 1]?.[0], implied: t?.implied?.length || 0 }; };
 export function keepHistoryNear(times) { KEEP = times.filter(Boolean).sort((a, b) => a - b); }
 const nearKept = (t) => { let lo = 0, hi = KEEP.length; while (lo < hi) { const m = (lo + hi) >> 1; if (KEEP[m] < t) lo = m + 1; else hi = m; } return [KEEP[lo], KEEP[lo - 1]].some((x) => x != null && Math.abs(x - t) <= 2 * HOUR); };
 // Live prices recorded by every run (key -> [[t, px]]): the same prices the NAV snapshot of that run used. When one
@@ -150,9 +152,13 @@ function histSource(t) {
   // a contract token only borrows the price of its symbol (ETH, HYPE…) when it is the real one: listed, or with a
   // market of its own. Fake tokens copy symbols and emit fake transfers out of the wallet (address poisoning,
   // 2026-12-09: a fake "ETH" on Robinhood Chain made a 1,98 ETH withdrawal appear that never happened).
-  if (HL.mids[g] && !g.startsWith('@') && (t.native || !(t.addr || t.mint) || t.listed || PX[t.key]?.px)) return { kind: 'hl', coin: g };
+  // Real tokens share symbols too (AI on Robinhood Chain is not the AI that Hyperliquid lists, 5 times its price): the
+  // token's own price has to agree with that market; once sold, its own pool goes first.
+  const contract = !t.native && !!(t.addr || t.mint), own = PX[t.key]?.px;
+  const same = (px) => !contract || (own > 0 ? Math.abs(own / px - 1) < 0.04 : !!t.listed && !t.pool);
+  if (HL.mids[g] && !g.startsWith('@') && same(parseFloat(HL.mids[g]))) return { kind: 'hl', coin: g };
   if (t.hlName && HL.spotPairOf[t.hlName]) return { kind: 'hl', coin: HL.spotPairOf[t.hlName] };
-  if (HL.spotPairOf[g] && HL.spot[g]?.vol > 10000) return { kind: 'hl', coin: HL.spotPairOf[g] };
+  if (HL.spotPairOf[g] && HL.spot[g]?.vol > 10000 && same(HL.spot[g].px)) return { kind: 'hl', coin: HL.spotPairOf[g] };
   if (t.pool && t.gtNet) return { kind: 'gt', net: t.gtNet, pool: t.pool, token: t.addr || t.mint };
   return null;
 }
@@ -162,7 +168,10 @@ export async function ensureHistory(key, from, to = Date.now()) {
   const t = TOK[key]; if (!t) return;
   const src = histSource(t); if (!src || src.kind === 'const') return;
   if (outOfTime(60e3)) return false;
-  const pts = (CACHE[key] ||= []);
+  // a series read from another market is not mixed with this one: it is read again whole
+  const id = src.kind === 'hl' ? 'hl:' + src.coin : 'gt';
+  const other = SRC[key] ? SRC[key] !== id : src.kind === 'gt' && !!HL.mids[t.group];
+  const pts = other ? [] : (CACHE[key] ||= []);
   const have0 = pts.length ? pts[0][0] : Infinity, have1 = pts.length ? pts[pts.length - 1][0] : -Infinity;
   const ranges = [];
   // Until 2026-12-23 the candle of the hour in progress was stored as if it had closed, and never corrected: many hourly
@@ -181,6 +190,8 @@ export async function ensureHistory(key, from, to = Date.now()) {
     read += closed.length; pts.push(...closed);
   }
   if (read && !cutRead && (redo || !FIXED[key])) FIXED[key] = 1;
+  if (other && (cutRead || !read)) return !cutRead; // the old series stays until the new one is whole
+  SRC[key] = id;
   if (ranges.length) {
     const m = new Map(pts.map(([x, y]) => [x, y]));
     const sorted = [...m.entries()].sort((a, b) => a[0] - b[0]);

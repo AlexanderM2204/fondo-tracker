@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import { encryptJSON, decryptJSON } from './crypto.mjs';
 import { log, warn, warnings, dayKey, round, requestCount, timed, timings, rateLimited, outOfTime } from './lib/http.mjs';
-import { TOK, PX, HL, reg, loadHyperliquidMarkets, hlPerpPx, hlSpotPx, useHistoryCache, useLiveCache, ensureHistory, keepHistoryNear, pxAt, pxBetween, hasHistory, isStableGroup, jupiterPrices, gtTopPool } from './lib/tokens.mjs';
+import { TOK, PX, HL, reg, loadHyperliquidMarkets, hlPerpPx, hlSpotPx, useHistoryCache, useLiveCache, ensureHistory, keepHistoryNear, pxAt, pxBetween, hasHistory, historyInfo, isStableGroup, jupiterPrices, gtTopPool } from './lib/tokens.mjs';
 import { hyperliquidWallet, hyperliquidBack, closedPositions, hlTokenKey } from './lib/hyperliquid.mjs';
 import { CHAINS, EXPLORERS, evmBalances, evmHistory } from './lib/evm.mjs';
 import { solanaWallet, solKey, SOL_MINT } from './lib/solana.mjs';
@@ -52,7 +52,7 @@ state.hourly ||= []; state.dayEnd ||= {}; state.hl ||= {}; state.evm ||= {}; sta
 // were stored at); from 2026-12-06 they are stored at their closing time. One-time shift of what is cached.
 if (!state.pxCloseTime) { for (const pts of Object.values(state.px)) for (const p of pts) p[0] += 3600e3; state.pxCloseTime = true; }
 const firstPxFix = !state.pxFixed; // cached hourly prices still to be read again (see ensureHistory)
-useHistoryCache(state.px, (state.pxFixed ||= {}));
+useHistoryCache(state.px, (state.pxFixed ||= {}), (state.pxSrc ||= {}));
 useLiveCache(state.pxLive);
 
 const fundAddrs = new Set(WALLETS.map((w) => w.address.toLowerCase()));
@@ -929,7 +929,7 @@ const data = {
   // realized only, per day: closed perps (net of fees and funding) + spot sales at their average cost + gas + bridges
   realizedDaily: Object.fromEntries(Object.keys(dailyBreak).map((d) => { const tk = positions.byDay[d] || {}; const v = (dailyBreak[d].perps.realized || 0) + (dailyBreak[d].perps.funding || 0) + Object.values(tk).reduce((a, x) => a + x, 0) + (dailyBreak[d].puentes || 0); return [d, { total: round(v, 2), perps: round((dailyBreak[d].perps.realized || 0) + (dailyBreak[d].perps.funding || 0), 2), tokens: Object.fromEntries(Object.entries(tk).filter(([, x]) => Math.abs(x) >= 0.5).map(([g, x]) => [g, round(x, 2)])), otros: dailyBreak[d].puentes || 0 }]; })), perf: perfOut, risk: { ...riskOut, alerts: [] }, // no alerts on the page
   tokens, perpAccounts, openPerps, closedPerps: closed.slice(0, 500),
-  txs, series, daily, flows: flows.map((f) => ({ ...f, usd: round(f.usd, 2) })), seriesAudit: state.audit,
+  txs, series, daily, flows: flows.map((f) => ({ ...f, usd: round(f.usd, 2) })), seriesAudit: state.audit, priceSources: [...keysNeeded].filter((k) => TOK[k] && (events.some((e) => [...e.ins, ...e.outs].some(([x]) => x === k)))).map((k) => ({ ...historyInfo(k), memo: state.pools[k] || null })),
   nets: Object.values(nets).map((n) => ({ net: n.net, val: n.val, tokens: [...n.tokens], perps: !!n.perps })).sort((a, b) => b.val - a.val),
   wallets: walletOut, logos: extraLogos, warnings,
   timings: timings.map((x) => ({ ...x })),
