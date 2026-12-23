@@ -96,16 +96,20 @@ export function hlSpotPx(name) {
 }
 
 // ------------------------------------------------------------------ historical prices
-// cache: state.px[key] = [[hourTs, px], ...] sorted. Points older than 35 days are thinned to one per day.
-let CACHE = {};
-export function useHistoryCache(obj) { CACHE = obj; }
+// cache: state.px[key] = [[hourTs, px], ...] sorted, one closing price per hour, stored at its closing time. Points
+// older than 60 days are thinned, except those next to a day end or to a move of the fund (the entry price of a
+// tranche or a swap must not change with time).
+const HOUR = 3600e3;
+let CACHE = {}, FIXED = {}, KEEP = [];
+export function useHistoryCache(obj, fixed = {}) { CACHE = obj; FIXED = fixed; }
+export function keepHistoryNear(times) { KEEP = times.filter(Boolean).sort((a, b) => a - b); }
+const nearKept = (t) => { let lo = 0, hi = KEEP.length; while (lo < hi) { const m = (lo + hi) >> 1; if (KEEP[m] < t) lo = m + 1; else hi = m; } return [KEEP[lo], KEEP[lo - 1]].some((x) => x != null && Math.abs(x - t) <= 2 * HOUR); };
 // Live prices recorded by every run (key -> [[t, px]]): the same prices the NAV snapshot of that run used. When one
 // exists within LIVE_WINDOW of the time asked, pxAt uses it, so the split of a day by asset is valued with exactly
 // the prices that measured the fund at the start and end of the day.
 let LIVE = {};
 export function useLiveCache(obj) { LIVE = obj; }
 const LIVE_WINDOW = 12 * 60e3;
-const HOUR = 3600e3;
 
 async function hlCandles(coin, from, to) {
   const out = [];
@@ -158,19 +162,38 @@ export async function ensureHistory(key, from, to = Date.now()) {
   const pts = (CACHE[key] ||= []);
   const have0 = pts.length ? pts[0][0] : Infinity, have1 = pts.length ? pts[pts.length - 1][0] : -Infinity;
   const ranges = [];
-  if (from < have0 - HOUR) ranges.push([from - 2 * HOUR, Math.min(to, have0)]);
-  if (to > have1 + HOUR) ranges.push([Math.max(from, have1 + 1), to]);
+  // Until 2026-12-23 the candle of the hour in progress was stored as if it had closed, and never corrected: many hourly
+  // prices were really from the start of that hour. Only closed candles are stored now, and each series cached before
+  // that is read again once.
+  const redo = pts.length > 0 && !FIXED[key];
+  if (redo) ranges.push([Math.min(from, have0) - 2 * HOUR, to]);
+  else {
+    if (from < have0 - HOUR) ranges.push([from - 2 * HOUR, Math.min(to, have0)]);
+    if (to > have1 + HOUR) ranges.push([Math.max(from, have1 + 1), to]);
+  }
+  let read = 0;
   for (const [a, b] of ranges) {
     const got = src.kind === 'hl' ? await hlCandles(src.coin, a, b) : await gtOhlcv(src.net, src.pool, src.token, a, b);
-    pts.push(...got.filter(([, p]) => p > 0));
+    const closed = got.filter(([x, p]) => p > 0 && x <= Date.now());
+    read += closed.length; pts.push(...closed);
   }
+  if (read && (redo || !FIXED[key])) FIXED[key] = 1;
   if (ranges.length) {
     const m = new Map(pts.map(([x, y]) => [x, y]));
     const sorted = [...m.entries()].sort((a, b) => a[0] - b[0]);
-    const cut = Date.now() - 35 * 864e5, thin = []; let lastDay = '';
-    for (const [x, y] of sorted) { if (x < cut) { const d = new Date(x).toISOString().slice(0, 10); if (d === lastDay) { thin[thin.length - 1] = [x, y]; continue; } lastDay = d; } thin.push([x, y]); }
+    const cut = Date.now() - 60 * 864e5, thin = []; let lastDay = '';
+    for (const [x, y] of sorted) { if (x > Date.now()) continue; if (x < cut && new Date(x).getUTCHours() !== 3 && !nearKept(x)) { const d = new Date(x).toISOString().slice(0, 10); if (d === lastDay) continue; lastDay = d; } thin.push([x, y]); }
     CACHE[key] = thin;
   }
+}
+
+// Price between two hourly closes (for the benchmarks: a tranche comes in at any minute of the hour).
+export function pxBetween(key, t) {
+  const pts = CACHE[key]; if (!pts?.length || t <= pts[0][0]) return pts?.[0]?.[1] ?? null;
+  let lo = 0, hi = pts.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (pts[m][0] <= t) lo = m; else hi = m - 1; }
+  const a = pts[lo], b = pts[lo + 1];
+  return b && b[0] - a[0] <= 6 * HOUR ? a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0]) : a[1];
 }
 
 const missingHist = new Set();

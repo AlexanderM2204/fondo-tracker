@@ -4,8 +4,8 @@
 import fs from 'node:fs';
 import { encryptJSON, decryptJSON } from './crypto.mjs';
 import { log, warn, warnings, dayKey, round, requestCount, timed, timings, rateLimited } from './lib/http.mjs';
-import { TOK, PX, HL, reg, loadHyperliquidMarkets, hlPerpPx, hlSpotPx, useHistoryCache, useLiveCache, ensureHistory, pxAt, hasHistory, isStableGroup, jupiterPrices, gtTopPool } from './lib/tokens.mjs';
-import { hyperliquidWallet, closedPositions, hlTokenKey } from './lib/hyperliquid.mjs';
+import { TOK, PX, HL, reg, loadHyperliquidMarkets, hlPerpPx, hlSpotPx, useHistoryCache, useLiveCache, ensureHistory, keepHistoryNear, pxAt, pxBetween, hasHistory, isStableGroup, jupiterPrices, gtTopPool } from './lib/tokens.mjs';
+import { hyperliquidWallet, hyperliquidBack, closedPositions, hlTokenKey } from './lib/hyperliquid.mjs';
 import { CHAINS, EXPLORERS, evmBalances, evmHistory } from './lib/evm.mjs';
 import { solanaWallet, solKey, SOL_MINT } from './lib/solana.mjs';
 import { tronWallet } from './lib/tron.mjs';
@@ -51,7 +51,8 @@ state.hourly ||= []; state.dayEnd ||= {}; state.hl ||= {}; state.evm ||= {}; sta
 // hourly candles used to be stored at their opening time with their closing price (an hour ahead of the time they
 // were stored at); from 2026-12-06 they are stored at their closing time. One-time shift of what is cached.
 if (!state.pxCloseTime) { for (const pts of Object.values(state.px)) for (const p of pts) p[0] += 3600e3; state.pxCloseTime = true; }
-useHistoryCache(state.px);
+const firstPxFix = !state.pxFixed; // cached hourly prices still to be read again (see ensureHistory)
+useHistoryCache(state.px, (state.pxFixed ||= {}));
 useLiveCache(state.pxLive);
 
 const fundAddrs = new Set(WALLETS.map((w) => w.address.toLowerCase()));
@@ -147,11 +148,12 @@ log(`Tenencias valuadas: ${H.length}`);
 // ------------------------------------------------------------------ historical prices
 const firstT = Math.min(Date.now(), ...events.map((e) => e.t).filter(Boolean));
 const histFrom = Math.max(state.startMs, firstT) - 6 * 3600e3;
+keepHistoryNear([...events.map((e) => e.t), ...fills.map((f) => f.t)]);
 const keysNeeded = new Set([...H.map((h) => h.key), ...events.flatMap((e) => [...e.ins, ...e.outs].map(([k]) => k)), ...events.filter((e) => e.feeKey).map((e) => e.feeKey)]);
 // Historical prices are the slow part (GeckoTerminal rate limits): refresh them once an hour, or when a token
 // appears that has no history yet. In between, the cached series are used (current prices are always live).
 {
-  const stale = !state.lastPriceHistory || Date.now() - state.lastPriceHistory > 55 * 60e3 || process.env.FORCE_PRICE_HISTORY;
+  const stale = firstPxFix || !state.lastPriceHistory || Date.now() - state.lastPriceHistory > 55 * 60e3 || process.env.FORCE_PRICE_HISTORY;
   // Solana tokens have no Hyperliquid market: their history comes from their most liquid GeckoTerminal pool
   // (looked up once; a token with no pool yet is looked up again once a day)
   for (const k of keysNeeded) {
@@ -508,25 +510,39 @@ if (!state.seriesFix1) {
   state.hourly.sort((a, b) => a[0] - b[0]);
   state.seriesFix1 = true;
 }
+const perpFills = fills.filter((f) => !(f.coin.startsWith('@') || f.coin.includes('/'))).sort((a, b) => a.t - b.t);
+await timed('Precios de perps (desglose diario)', async () => {
+  for (const c of new Set(perpFills.map((f) => f.coin))) { const t = reg('perp|' + c, { net: 'Hyperliquid', sym: c, group: 'PERP:' + c, hlPerpCoin: c }); await ensureHistory(t.key, DAY0 - 3600e3); }
+});
+let hlExact = true; // whether the Hyperliquid account could be walked back exactly (see below)
 const filledT = new Set(); // chart points that fill a hole of the measured series (see below)
 {
   // reconstruct non-Hyperliquid balances backwards from today's, and value them with historical prices
   const curPos = {};
-  for (const h of holdings) if (h.net !== 'Hyperliquid') curPos[`${h.net}|${h.wallet}|${h.key}`] = (curPos[`${h.net}|${h.wallet}|${h.key}`] || 0) + h.qty;
+  const hlUsdc = hlTokenKey('USDC');
+  for (const h of holdings) if (h.key !== hlUsdc) curPos[`${h.net}|${h.wallet}|${h.key}`] = (curPos[`${h.net}|${h.wallet}|${h.key}`] || 0) + h.qty;
   const deltas = [];
   for (const e of events) {
-    if (e.net === 'Hyperliquid' || e.ignored) continue;
-    for (const [k, q] of e.ins) deltas.push([e.t, keyOf(e, k), q]);
-    for (const [k, q] of e.outs) deltas.push([e.t, keyOf(e, k), -q]);
+    if (e.ignored || e.type === 'perp') continue;
+    for (const [k, q] of e.ins) if (k !== hlUsdc) deltas.push([e.t, keyOf(e, k), q]);
+    for (const [k, q] of e.outs) if (k !== hlUsdc) deltas.push([e.t, keyOf(e, k), -q]);
     if (e.feeNative && e.feeKey) deltas.push([e.t, keyOf(e, e.feeKey), -e.feeNative]);
   }
   deltas.sort((a, b) => b[0] - a[0]);
   const hlFlows = events.filter((e) => e.net === 'Hyperliquid' && (e.type === 'in' || e.type === 'out') && !e.ignored && !e.income).map((e) => ({ w: e.wallet, t: e.t, usd: (e.type === 'in' ? 1 : -1) * (e.usd || 0) }));
+  // Hyperliquid dollars (free USDC and perp accounts), walked back exactly from today's. Before the first movement the
+  // account must come out empty: if it does not, something is missing and the coarse account history is used instead.
+  const usdcMoves = events.filter((e) => e.net === 'Hyperliquid' && !e.ignored && e.type !== 'perp').flatMap((e) => [...e.ins.filter(([k]) => k === hlUsdc).map(([, q]) => [e.t, q]), ...e.outs.filter(([k]) => k === hlUsdc).map(([, q]) => [e.t, -q])]);
+  const hlNowUsd = holdings.filter((h) => h.key === hlUsdc).reduce((a, h) => a + h.qty, 0) + perpTotal;
+  const hlBack = () => hyperliquidBack({ usdNow: hlNowUsd, open: openPerps, fills, funding, usdcMoves }, (c, t) => pxAt('perp|' + c, t));
+  const hlStart = hlBack()(Math.min(now, ...usdcMoves.map(([t]) => t), ...fills.map((f) => f.t)) - 1);
+  hlExact = hlStart != null && Math.abs(hlStart) <= Math.max(100, 0.003 * NAV);
+  const hlAt = hlBack();
   const day0 = DAY0;
   const grid = [];
   const fine = now - 45 * 864e5;
-  const hourly8 = now - 8 * 864e5; // hourly for the last 8 days (exact 24h / 7d changes), 4 h up to 45 days, daily before
-  for (let t = Math.ceil(day0 / 3600e3) * 3600e3; t < now; t += t < fine ? 864e5 : t < hourly8 ? 4 * 3600e3 : 3600e3) grid.push(t);
+  // hourly up to 45 days, daily before
+  for (let t = Math.ceil(day0 / 3600e3) * 3600e3; t < now; t += t < fine ? 864e5 : 3600e3) grid.push(t);
   const firstHourly = state.hourly.length > 1 ? state.hourly[0][0] : now;
   const pos = { ...curPos }; let di = 0;
   const recon = [];
@@ -535,7 +551,9 @@ const filledT = new Set(); // chart points that fill a hole of the measured seri
     while (di < deltas.length && deltas[di][0] > t) { const [, p, q] = deltas[di++]; pos[p] = (pos[p] || 0) - q; }
     let v = 0;
     for (const [p, q] of Object.entries(pos)) { if (q <= 1e-12) continue; const key = p.split('|').slice(2).join('|'); v += q * (pxAt(key, t) || 0); }
-    for (const [wid, s] of Object.entries(hlSeries)) {
+    const hlUsd = hlExact ? hlAt(t) : null;
+    if (hlUsd != null) v += hlUsd;
+    else for (const [wid, s] of Object.entries(hlSeries)) {
       // Hyperliquid's own account value history is coarse (hours apart): take the last point and add the
       // deposits/withdrawals made since then, so a deposit shows up when it happens.
       let last = 0, lt = 0; for (const [ts, y] of s) { if (ts <= t) { last = y; lt = ts; } else break; }
@@ -550,14 +568,15 @@ const filledT = new Set(); // chart points that fill a hole of the measured seri
     recon.push([t, round(v, 2)]);
   }
   recon.reverse();
-  const reconAt = (t) => { let a = null; for (const p of recon) { if (p[0] <= t) a = p; else return a ? a[1] + (p[1] - a[1]) * (t - a[0]) / (p[0] - a[0]) : null; } return a?.[1] ?? null; };
+  // between two grid hours the result (value minus contributions) is interpolated, so a tranche is a step and not a ramp
+  const reconAt = (t) => { let a = null; for (const p of recon) { if (p[0] <= t) a = p; else { if (!a) return null; const ra = a[1] - aportesUntil(a[0]), rp = p[1] - aportesUntil(p[0]); return ra + (rp - ra) * (t - a[0]) / (p[0] - a[0]) + aportesUntil(t); } } return a ? a[1] - aportesUntil(a[0]) + aportesUntil(t) : null; };
   // Holes in the measured series: runs that were held by a grave check store no point (15-16/12: 22 h while Elysium
   // was held), and the chart drew a straight line across. They are filled with the reconstruction (balances × prices
   // of each hour), shifted so it meets the measured points at both ends. Only for the chart; nothing is stored.
   const filled = [];
   for (let i = 0; i < state.hourly.length; i++) {
     const a = state.hourly[i], b = state.hourly[i + 1]; filled.push(a);
-    if (!b || b[0] - a[0] <= 90 * 60e3 || flows.some((f) => f.t > a[0] && f.t <= b[0])) continue;
+    if (!b || b[0] - a[0] <= 90 * 60e3) continue;
     const ra = reconAt(a[0]), rb = reconAt(b[0]); if (ra == null || rb == null) continue;
     const oa = a[1] - ra, ob = b[1] - rb;
     for (const [t, v] of recon) if (t > a[0] + 30 * 60e3 && t < b[0] - 30 * 60e3) { filled.push([t, round(v + oa + (ob - oa) * (t - a[0]) / (b[0] - a[0]), 2)]); filledT.add(t); }
@@ -571,6 +590,13 @@ const filledT = new Set(); // chart points that fill a hole of the measured seri
     aud.push([t, round(v, 2), round(r, 2)]);
   }
   state.audit = aud;
+  // Now that both are exact, the measured NAV and the reconstruction must agree. A lasting gap (the last 3 hours, all to
+  // the same side) means a balance, a price or a movement is wrong in one of them, even if every total adds up.
+  if (hlExact) {
+    const lastH = aud.filter(([t]) => t > now - 3 * 3600e3), lim = Math.max(500, 0.015 * NAV);
+    if (lastH.length >= 6 && Math.abs(lastH.reduce((a, [, v, r]) => a + Math.sign(v - r), 0)) === lastH.length && lastH.every(([, v, r]) => Math.abs(v - r) > lim))
+      findings.push({ id: 'grafico-desviado', level: 'aviso', notifyAfter: 6, msg: 'Las lecturas del NAV de las últimas 3 horas no coinciden con la reconstrucción movimiento por movimiento.' });
+  } else findings.push({ id: 'hyperliquid-reconstruccion', level: 'aviso', notifyAfter: 6, msg: 'La cuenta de Hyperliquid no se pudo reconstruir movimiento por movimiento (falta alguno); el gráfico usa su historial aproximado.' });
   // the reconstructed part has the same problem where money was crossing a bridge at a grid point (points 4 h apart)
   state.series = despike(recon.filter(([t]) => t < firstHourly - 30 * 60e3), 9 * 3600e3, 0.5).concat(filled).filter(([t]) => t >= day0 - 3600e3);
   state.day0 = day0;
@@ -578,10 +604,6 @@ const filledT = new Set(); // chart points that fill a hole of the measured seri
 // ------------------------------------------------------------------ PnL by token and daily breakdown
 const positions = tokenPositions(events, H);
 const posOf = Object.fromEntries(positions.map((p) => [p.g, p]));
-const perpFills = fills.filter((f) => !(f.coin.startsWith('@') || f.coin.includes('/'))).sort((a, b) => a.t - b.t);
-await timed('Precios de perps (desglose diario)', async () => {
-  for (const c of new Set(perpFills.map((f) => f.coin))) { const t = reg('perp|' + c, { net: 'Hyperliquid', sym: c, group: 'PERP:' + c, hlPerpCoin: c }); await ensureHistory(t.key, DAY0 - 3600e3); }
-});
 const dailyBreak = dailyBreakdown({ events, holdings: H, day0: DAY0, now, perpFills, funding, perpMarks: (coin, T) => pxAt('perp|' + coin, T), openPerps, pnlTotal: null, entryCosts });
 
 // ------------------------------------------------------------------ one NAV path for everything
@@ -677,8 +699,10 @@ const perpsTotal = realized + unreal;
 // Benchmarks: crypto (BTC, ETH, HYPE), US stocks (S&P 500 and Nasdaq 100, via trade[XYZ] index perps on Hyperliquid)
 // and the US Treasury rate (FRED, 3-month by default): the fund's hurdle — performance fees only above it.
 const BENCH = [{ k: 'BTC', coin: 'BTC' }, { k: 'ETH', coin: 'ETH' }, { k: 'HYPE', coin: 'HYPE' }, { k: 'SP500', coin: 'xyz:SP500' }, { k: 'NDX', coin: 'xyz:XYZ100' }];
+const benchLive = {}; // index perps live outside Hyperliquid's main market: their live price is asked apart
 await timed('Precios de referencia (cripto, acciones, Tesoro)', async () => {
   for (const b of BENCH) { const t = reg('bench|' + b.k, { net: 'Hyperliquid', sym: b.k, group: 'BENCH:' + b.k, hlPerpCoin: b.coin }); await ensureHistory(t.key, DAY0 - 864e5); }
+  try { const m = await hlPost({ type: 'allMids', dex: 'xyz' }); for (const [c, v] of Object.entries(m || {})) if (+v > 0) benchLive[c] = +v; } catch (e) { log('Precio en vivo de los índices: ' + e.message); }
   const series = CAPITAL?.umbral || 'DGS3MO';
   state.tbill ||= {};
   if (state.tbill.series !== series || !state.tbill.at || Date.now() - state.tbill.at > 6 * 3600e3) {
@@ -710,7 +734,7 @@ const perfOut = (() => {
   const pxOf = (k, t, last) => {
     if (k === 'TBILL') return tbillIndex(t);
     const b = BENCH.find((x) => x.k === k);
-    return (last && !b.coin.includes(':') ? hlPerpPx(b.coin)?.px : null) ?? pxAt('bench|' + k, t);
+    return (last ? hlPerpPx(b.coin)?.px ?? benchLive[b.coin] : null) ?? pxBetween('bench|' + k, t);
   };
   const sameCapital = (k, T, last) => {
     let usd = 0;

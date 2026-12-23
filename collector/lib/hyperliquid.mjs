@@ -208,6 +208,30 @@ export async function hyperliquidWallet(w, st, fundAddrs) {
   return out;
 }
 
+// The dollars of the Hyperliquid account (free USDC + every perp account) at any past moment, walked back from what the
+// account has now through every fill, fee, funding payment and transfer. Exact, unlike Hyperliquid's own account value
+// history, whose points are hours apart (15/12: a point taken from it put the chart ~2.400 above the real value).
+// markAt(coin, t) gives the price of a perp at t. Returns at(t), to be called with t going backwards. Tokens held in
+// spot other than USDC are not included: they are walked back with the rest of the tokens.
+export function hyperliquidBack({ usdNow, open, fills, funding, usdcMoves }, markAt) {
+  const isPerp = (c) => !(c.startsWith('@') || c.includes('/'));
+  const pos = {};
+  let cash = usdNow;
+  for (const p of open) { const q = p.side === 'long' ? p.size : -p.size; pos[p.coin] = (pos[p.coin] || 0) + q; cash -= q * p.mark; }
+  const ev = [];
+  for (const f of fills) if (isPerp(f.coin)) { const q = f.side === 'B' ? f.sz : -f.sz; ev.push([f.t, -q * f.px - f.fee, f.coin, q]); }
+  for (const f of funding) ev.push([f.t, f.usdc]);
+  for (const [t, usd] of usdcMoves) ev.push([t, usd]);
+  ev.sort((a, b) => b[0] - a[0]);
+  let i = 0;
+  return (t) => {
+    while (i < ev.length && ev[i][0] > t) { const [, usd, coin, q] = ev[i++]; cash -= usd; if (coin) pos[coin] = (pos[coin] || 0) - q; }
+    let v = cash;
+    for (const [c, q] of Object.entries(pos)) if (Math.abs(q) > 1e-9) { const m = markAt(c, t); if (!m) return null; v += q * m; }
+    return v;
+  };
+}
+
 // Rebuild perp positions from fills: a position runs from size 0 until it returns to 0 or flips sign.
 export function closedPositions(fills, funding, levSeen) {
   const byCoin = {};
