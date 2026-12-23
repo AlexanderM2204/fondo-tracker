@@ -6,14 +6,14 @@ import { rpc, getJSON, warn, log, sleep, historyTimeLeft } from './http.mjs';
 import { reg, groupOf, PX, dexscreener, geckoterminalPrices, hlPerpPx, hlSpotPx } from './tokens.mjs';
 
 export const CHAINS = [
-  { net: 'Ethereum', id: 1, native: 'ETH', rpc: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'], bs: 'https://eth.blockscout.com', archive: 'https://eth.drpc.org', cg: 'ethereum', ds: 'ethereum', gt: 'eth', expl: 'https://etherscan.io' },
-  { net: 'Base', id: 8453, native: 'ETH', rpc: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'], bs: 'https://base.blockscout.com', archive: 'https://mainnet.base.org', cg: 'base', ds: 'base', gt: 'base', expl: 'https://basescan.org' },
-  { net: 'Arbitrum', id: 42161, native: 'ETH', rpc: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum-one-rpc.publicnode.com'], bs: 'https://arbitrum.blockscout.com', logs: { url: 'https://arb1.arbitrum.io/rpc', span: 30000 }, archive: 'https://arbitrum.gateway.tenderly.co', cg: 'arbitrum-one', ds: 'arbitrum', gt: 'arbitrum', expl: 'https://arbiscan.io' },
-  { net: 'BSC', id: 56, native: 'BNB', rpc: ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.bnbchain.org'], archive: 'https://bsc-mainnet.public.blastapi.io', cg: 'binance-smart-chain', ds: 'bsc', gt: 'bsc', expl: 'https://bscscan.com' },
-  { net: 'Robinhood Chain', id: 4663, native: 'ETH', rpc: ['https://rpc.mainnet.chain.robinhood.com'], balRpc: ['https://robinhood-rpc.publicnode.com', 'https://robinhood.drpc.org'], bs: 'https://robinhoodchain.blockscout.com', logs: { url: 'https://rpc.mainnet.chain.robinhood.com', span: 30000, maxCalls: 240 }, archive: 'https://robinhood.drpc.org', cg: 'robinhood', ds: 'robinhood', gt: 'robinhood', expl: 'https://robinhoodchain.blockscout.com' },
-  { net: 'HyperEVM', id: 999, native: 'HYPE', rpc: ['https://rpc.hyperliquid.xyz/evm', 'https://hyperliquid-rpc.publicnode.com'], logs: { url: 'https://hyperliquid-rpc.publicnode.com', span: 50000 }, archive: 'https://hyperliquid-rpc.publicnode.com', cg: 'hyperevm', ds: 'hyperevm', gt: 'hyperevm', expl: 'https://hyperevmscan.io',
+  { net: 'Ethereum', id: 1, native: 'ETH', rpc: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'], bs: 'https://eth.blockscout.com', archive: ['https://eth.drpc.org', 'https://mainnet.gateway.tenderly.co'], cg: 'ethereum', ds: 'ethereum', gt: 'eth', expl: 'https://etherscan.io' },
+  { net: 'Base', id: 8453, native: 'ETH', rpc: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'], bs: 'https://base.blockscout.com', archive: ['https://mainnet.base.org', 'https://base.gateway.tenderly.co', 'https://base-rpc.publicnode.com'], cg: 'base', ds: 'base', gt: 'base', expl: 'https://basescan.org' },
+  { net: 'Arbitrum', id: 42161, native: 'ETH', rpc: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum-one-rpc.publicnode.com'], bs: 'https://arbitrum.blockscout.com', logs: { url: 'https://arb1.arbitrum.io/rpc', span: 30000 }, archive: ['https://arbitrum.gateway.tenderly.co', 'https://arbitrum-one.public.blastapi.io'], cg: 'arbitrum-one', ds: 'arbitrum', gt: 'arbitrum', expl: 'https://arbiscan.io' },
+  { net: 'BSC', id: 56, native: 'BNB', rpc: ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.bnbchain.org'], archive: ['https://bsc-mainnet.public.blastapi.io'], cg: 'binance-smart-chain', ds: 'bsc', gt: 'bsc', expl: 'https://bscscan.com' },
+  { net: 'Robinhood Chain', id: 4663, native: 'ETH', rpc: ['https://rpc.mainnet.chain.robinhood.com'], balRpc: ['https://robinhood-rpc.publicnode.com', 'https://robinhood.drpc.org'], bs: 'https://robinhoodchain.blockscout.com', logs: { url: 'https://rpc.mainnet.chain.robinhood.com', span: 30000, maxCalls: 240 }, archive: ['https://robinhood.drpc.org'], cg: 'robinhood', ds: 'robinhood', gt: 'robinhood', expl: 'https://robinhoodchain.blockscout.com' },
+  { net: 'HyperEVM', id: 999, native: 'HYPE', rpc: ['https://rpc.hyperliquid.xyz/evm', 'https://hyperliquid-rpc.publicnode.com'], logs: { url: 'https://hyperliquid-rpc.publicnode.com', span: 50000 }, archive: ['https://hyperliquid-rpc.publicnode.com', 'https://hyperliquid.drpc.org'], cg: 'hyperevm', ds: 'hyperevm', gt: 'hyperevm', expl: 'https://hyperevmscan.io',
     extra: ['0x5555555555555555555555555555555555555555', '0xb88339cb7199b77e23db6e890353e22632ba630f', '0xb8ce59fc3717ada4c02eadf9682a9e934f625ebb', '0xfd739d4e423301ce9385c1fb8850539d657c296d'] },
-  { net: 'Elysium', id: 99901, native: 'HYPE', rpc: ['https://rpc.elysium.kinetiq.xyz'], balRpc: ['https://elysium-rpc.publicnode.com', 'https://elysium.drpc.org'], logs: { url: 'https://rpc.elysium.kinetiq.xyz', span: 5000000 }, archive: 'https://rpc.elysium.kinetiq.xyz', ds: 'elysium', gt: 'elysium', expl: 'https://elysium.kinetiq.xyz' },
+  { net: 'Elysium', id: 99901, native: 'HYPE', rpc: ['https://rpc.elysium.kinetiq.xyz'], balRpc: ['https://elysium-rpc.publicnode.com', 'https://elysium.drpc.org'], logs: { url: 'https://rpc.elysium.kinetiq.xyz', span: 5000000 }, archive: ['https://rpc.elysium.kinetiq.xyz', 'https://elysium.drpc.org'], ds: 'elysium', gt: 'elysium', expl: 'https://elysium.kinetiq.xyz' },
 ];
 // Current balances can also come from other public endpoints of the same network (they serve the latest state but
 // not long history): when the network's own RPC is saturated (13/12: Robinhood answered "too many requests" for
@@ -157,6 +157,17 @@ export async function priceKeys(c, keys) {
   }
 }
 
+// The archive node used by this run: the first of the network's list that answers an old balance. 2026-12-23: the only
+// one of Arbitrum (Tenderly) answered 429 to everything for hours, so its native movements were not read. One node is
+// chosen for the whole walk (not one per call: each call would first wait on the node that is down). Only nodes checked
+// to serve old state belong in the list: rpc.hyperliquid.xyz answers an old block with the current balance.
+async function pickArchive(c, head) {
+  for (const url of c.archive.length > 1 ? c.archive : []) {
+    try { await rpc(url, 'eth_getBalance', [MULTICALL, hex(Math.floor(head * 0.95))], 1); return url; } catch { /* next one */ }
+  }
+  return c.archive[0]; // none answered: the walk retries on the first and reports the failure
+}
+
 // ------------------------------------------------------------------ history
 // S (per chain state): { tok:{}, cursor, txs:{hash:{t,from,to,value,fee,block}}, logs:{id:{...}}, walk:{wallet:{block,nonce,bal}}, inflows:{id:{...}} }
 export async function evmHistory(c, wallets, S, opts) {
@@ -212,6 +223,7 @@ export async function evmHistory(c, wallets, S, opts) {
   if (!c.archive && source !== 'blockscout') { complete = false; warn(`${c.net}: sin fuente para movimientos nativos (ni Blockscout ni nodo de archivo)`); }
   if (c.archive && source !== 'blockscout') {
     source += '+walk';
+    c = { ...c, archive: await pickArchive(c, head) };
     for (const w of wallets) { try { await nativeWalk(c, w, S, opts); } catch (e) { warn(`${c.net} movimientos nativos: ${e.message}`); complete = false; } }
   }
 
