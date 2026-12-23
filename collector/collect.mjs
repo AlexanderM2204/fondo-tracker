@@ -179,12 +179,14 @@ const keysNeeded = new Set([...H.map((h) => h.key), ...events.flatMap((e) => [..
   const heldNow = new Set(H.map((h) => h.key)), lastMove = {};
   for (const e of events) for (const [k] of [...e.ins, ...e.outs]) lastMove[k] = Math.max(lastMove[k] || 0, e.t || 0);
   const histTo = (k) => (heldNow.has(k) || TOK[k]?.native || !lastMove[k] ? Date.now() : Math.min(Date.now(), lastMove[k] + 2 * 3600e3));
+  const tried = (k) => k + '@' + historyInfo(k).src; // no data in that source: asked again at once only if its source changes
   const missing = [...keysNeeded].filter((k) => !hasHistory(k) && TOK[k]);
-  const todo = [...new Set([...pending, ...(stale ? keysNeeded : missing.filter((k) => !(state.noHistory || []).includes(k)))])];
+  const todo = [...new Set([...pending, ...(stale ? keysNeeded : missing.filter((k) => !(state.noHistory || []).includes(tried(k))))])];
   await timed(stale ? 'Precios históricos' : 'Precios históricos (solo nuevos)', async () => { for (const k of todo) { try { if (await ensureHistory(k, histFrom, histTo(k)) === false) pending.add(k); else pending.delete(k); } catch (e) { pending.add(k); warn(`Precio histórico ${TOK[k]?.sym}: ${e.message}`); } } });
   state.histPending = [...pending];
   if (pending.size) log(`Precios históricos: ${pending.size} token(s) sin terminar; sigue la próxima corrida`);
-  if (stale) { state.lastPriceHistory = Date.now(); state.noHistory = [...keysNeeded].filter((k) => !hasHistory(k)); }
+  if (stale) { state.lastPriceHistory = Date.now(); state.noHistory = [...keysNeeded].filter((k) => !hasHistory(k)).map(tried); }
+  else state.noHistory = [...new Set([...(state.noHistory || []), ...todo.filter((k) => !hasHistory(k) && !pending.has(k)).map(tried)])];
 }
 
 // prices implied by the fund's own swaps, for tokens without a price history source
