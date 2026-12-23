@@ -3,7 +3,7 @@
 // Logs never print addresses or balances: the repository and its logs are public.
 import fs from 'node:fs';
 import { encryptJSON, decryptJSON } from './crypto.mjs';
-import { log, warn, warnings, dayKey, round, requestCount, timed, timings, rateLimited } from './lib/http.mjs';
+import { log, warn, warnings, dayKey, round, requestCount, timed, timings, rateLimited, outOfTime } from './lib/http.mjs';
 import { TOK, PX, HL, reg, loadHyperliquidMarkets, hlPerpPx, hlSpotPx, useHistoryCache, useLiveCache, ensureHistory, keepHistoryNear, pxAt, pxBetween, hasHistory, isStableGroup, jupiterPrices, gtTopPool } from './lib/tokens.mjs';
 import { hyperliquidWallet, hyperliquidBack, closedPositions, hlTokenKey } from './lib/hyperliquid.mjs';
 import { CHAINS, EXPLORERS, evmBalances, evmHistory } from './lib/evm.mjs';
@@ -158,29 +158,32 @@ const keysNeeded = new Set([...H.map((h) => h.key), ...events.flatMap((e) => [..
   // a Solana token never got its pool back, so its history froze (RINGS, 21/12: still at the price of 6/12).
   // Only for tokens with a real price (now, or a history already read) or that the fund swapped: never for airdropped spam.
   state.pools ||= {};
-  let newPool = false;
+  // what a run could not read (out of time, or the source refused) is read first by the next one, not an hour later
+  const pending = new Set((state.histPending || []).filter((k) => keysNeeded.has(k)));
   const swapped = new Set(events.filter((e) => e.type === 'swap').flatMap((e) => [...e.ins, ...e.outs].map(([k]) => k)));
   for (const k of keysNeeded) {
     const t = TOK[k];
     if (!t || t.native || !(t.addr || t.mint) || isStableGroup(t.group)) continue;
     const net = t.gtNet || (t.net === 'Solana' ? 'solana' : null); if (!net) continue;
     const c = state.pools[k];
-    if (t.pool) { if (!c?.a) { state.pools[k] = { a: t.pool, net }; newPool = true; } continue; }
+    if (t.pool) { if (!c?.a) { state.pools[k] = { a: t.pool, net }; pending.add(k); } continue; }
     if (c?.a) { reg(k, { pool: c.a, gtNet: c.net }); continue; }
     const old = t.mint && state.solPool[t.mint]?.a;
-    if (old) { state.pools[k] = { a: old, net }; reg(k, { pool: old, gtNet: net }); newPool = true; continue; }
+    if (old) { state.pools[k] = { a: old, net }; reg(k, { pool: old, gtNet: net }); pending.add(k); continue; }
     if (!(PX[k]?.px > 0) && !state.px[k]?.length && !swapped.has(k)) continue;
-    if (c && Date.now() - c.t < 864e5) continue; // no pool found: looked up again once a day
-    try { const a = await gtTopPool(net, t.addr || t.mint); state.pools[k] = { a, net, t: Date.now() }; if (a) { reg(k, { pool: a, gtNet: net }); newPool = true; state.noHistory = (state.noHistory || []).filter((x) => x !== k); } } catch (e) { if (/404/.test(e.message)) state.pools[k] = { a: null, t: Date.now() }; else warn(`Pool de ${t.sym}: ${e.message}`); }
+    if ((c && Date.now() - c.t < 864e5) || outOfTime(210e3)) continue; // no pool found: looked up again once a day
+    try { const a = await gtTopPool(net, t.addr || t.mint); state.pools[k] = { a, net, t: Date.now() }; if (a) { reg(k, { pool: a, gtNet: net }); pending.add(k); } } catch (e) { if (/404/.test(e.message)) state.pools[k] = { a: null, t: Date.now() }; else warn(`Pool de ${t.sym}: ${e.message}`); }
   }
-  const stale = firstPxFix || newPool || !state.lastPriceHistory || Date.now() - state.lastPriceHistory > 55 * 60e3 || process.env.FORCE_PRICE_HISTORY;
+  const stale = firstPxFix || !state.histPending || !state.lastPriceHistory || Date.now() - state.lastPriceHistory > 55 * 60e3 || process.env.FORCE_PRICE_HISTORY;
   // a token the fund no longer holds only needs its history until it left
   const heldNow = new Set(H.map((h) => h.key)), lastMove = {};
   for (const e of events) for (const [k] of [...e.ins, ...e.outs]) lastMove[k] = Math.max(lastMove[k] || 0, e.t || 0);
   const histTo = (k) => (heldNow.has(k) || TOK[k]?.native || !lastMove[k] ? Date.now() : Math.min(Date.now(), lastMove[k] + 2 * 3600e3));
   const missing = [...keysNeeded].filter((k) => !hasHistory(k) && TOK[k]);
-  const todo = stale ? [...keysNeeded] : missing.filter((k) => !(state.noHistory || []).includes(k));
-  await timed(stale ? 'Precios históricos' : 'Precios históricos (solo nuevos)', async () => { for (const k of todo) { try { await ensureHistory(k, histFrom, histTo(k)); } catch (e) { warn(`Precio histórico ${TOK[k]?.sym}: ${e.message}`); } } });
+  const todo = [...new Set([...pending, ...(stale ? keysNeeded : missing.filter((k) => !(state.noHistory || []).includes(k)))])];
+  await timed(stale ? 'Precios históricos' : 'Precios históricos (solo nuevos)', async () => { for (const k of todo) { try { if (await ensureHistory(k, histFrom, histTo(k)) === false) pending.add(k); else pending.delete(k); } catch (e) { pending.add(k); warn(`Precio histórico ${TOK[k]?.sym}: ${e.message}`); } } });
+  state.histPending = [...pending];
+  if (pending.size) log(`Precios históricos: ${pending.size} token(s) sin terminar; sigue la próxima corrida`);
   if (stale) { state.lastPriceHistory = Date.now(); state.noHistory = [...keysNeeded].filter((k) => !hasHistory(k)); }
 }
 
@@ -612,6 +615,8 @@ const filledT = new Set(); // chart points that fill a hole of the measured seri
     if (lastH.length >= 6 && Math.abs(lastH.reduce((a, [, v, r]) => a + Math.sign(v - r), 0)) === lastH.length && lastH.every(([, v, r]) => Math.abs(v - r) > lim))
       findings.push({ id: 'grafico-desviado', level: 'aviso', notifyAfter: 6, msg: 'Las lecturas del NAV de las últimas 3 horas no coinciden con la reconstrucción movimiento por movimiento.' });
   } else findings.push({ id: 'hyperliquid-reconstruccion', level: 'aviso', notifyAfter: 6, msg: 'La cuenta de Hyperliquid no se pudo reconstruir movimiento por movimiento (falta alguno); el gráfico usa su historial aproximado.' });
+  // a price history that keeps failing run after run (a few minutes behind is normal and fixes itself)
+  if (state.histPending?.length) findings.push({ id: 'precios-pendientes', level: 'aviso', notifyAfter: 12, msg: `Hace varias corridas que no se puede leer el historial de precio de ${state.histPending.length} token(s); el gráfico usa el último que tenía.` });
   // the reconstructed part has the same problem where money was crossing a bridge at a grid point (points 4 h apart)
   state.series = despike(recon.filter(([t]) => t < firstHourly - 30 * 60e3), 9 * 3600e3, 0.5).concat(filled).filter(([t]) => t >= day0 - 3600e3);
   state.day0 = day0;

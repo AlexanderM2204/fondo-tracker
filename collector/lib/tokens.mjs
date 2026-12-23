@@ -119,12 +119,13 @@ async function hlCandles(coin, from, to) {
     try {
       const c = await hlPost({ type: 'candleSnapshot', req: { coin, interval: '1h', startTime: start, endTime: end } });
       for (const k of c || []) out.push([k.t + HOUR, parseFloat(k.c)]); // close price, at the close time
-    } catch (e) { warn(`Precio histórico ${coin}: ${e.message}`); break; }
+    } catch (e) { log(`Precio histórico ${coin}: ${e.message}`); cutRead = true; break; }
     start = end + 1;
   }
   return out;
 }
 
+let cutRead = false; // the last read was cut by a passing failure (not a pool that does not exist)
 async function gtOhlcv(net, pool, token, from, to) {
   const out = [];
   let before = Math.floor(to / 1000) + 3600;
@@ -136,7 +137,7 @@ async function gtOhlcv(net, pool, token, from, to) {
       if (list.length < 1000) break;
       before = Math.min(...list.map((k) => k[0]));
       if (before * 1000 < from) break;
-    } catch (e) { warn(`Precio histórico GeckoTerminal ${net}: ${e.message}`); break; }
+    } catch (e) { if (/404/.test(e.message)) warn(`Precio histórico GeckoTerminal ${net}: ${e.message}`); else cutRead = true; break; }
   }
   return out.filter(([t]) => t >= from - 2 * HOUR);
 }
@@ -156,9 +157,11 @@ function histSource(t) {
   return null;
 }
 
+// returns false when the series could not be read whole (out of time, or the source refused): the caller asks again
 export async function ensureHistory(key, from, to = Date.now()) {
-  const t = TOK[key]; if (!t || outOfTime(60e3)) return;
+  const t = TOK[key]; if (!t) return;
   const src = histSource(t); if (!src || src.kind === 'const') return;
+  if (outOfTime(60e3)) return false;
   const pts = (CACHE[key] ||= []);
   const have0 = pts.length ? pts[0][0] : Infinity, have1 = pts.length ? pts[pts.length - 1][0] : -Infinity;
   const ranges = [];
@@ -171,13 +174,13 @@ export async function ensureHistory(key, from, to = Date.now()) {
     if (from < have0 - HOUR) ranges.push([from - 2 * HOUR, Math.min(to, have0)]);
     if (to > have1 + HOUR) ranges.push([Math.max(from, have1 + 1), to]);
   }
-  let read = 0;
+  let read = 0; cutRead = false;
   for (const [a, b] of ranges) {
     const got = src.kind === 'hl' ? await hlCandles(src.coin, a, b) : await gtOhlcv(src.net, src.pool, src.token, a, b);
     const closed = got.filter(([x, p]) => p > 0 && x <= Date.now());
     read += closed.length; pts.push(...closed);
   }
-  if (read && (redo || !FIXED[key])) FIXED[key] = 1;
+  if (read && !cutRead && (redo || !FIXED[key])) FIXED[key] = 1;
   if (ranges.length) {
     const m = new Map(pts.map(([x, y]) => [x, y]));
     const sorted = [...m.entries()].sort((a, b) => a[0] - b[0]);
@@ -185,6 +188,7 @@ export async function ensureHistory(key, from, to = Date.now()) {
     for (const [x, y] of sorted) { if (x > Date.now()) continue; if (x < cut && new Date(x).getUTCHours() !== 3 && !nearKept(x)) { const d = new Date(x).toISOString().slice(0, 10); if (d === lastDay) continue; lastDay = d; } thin.push([x, y]); }
     CACHE[key] = thin;
   }
+  return !cutRead;
 }
 
 // Price between two hourly closes (for the benchmarks: a tranche comes in at any minute of the hour).
