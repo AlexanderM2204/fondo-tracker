@@ -203,10 +203,14 @@ export function pxAt(key, t) {
   if (isStableGroup(tk.group) && tk.stableOk !== false) return 1;
   const lv = LIVE[key];
   if (lv?.length) {
-    let lo = 0, hi = lv.length - 1;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (lv[m][0] < t) lo = m + 1; else hi = m; }
-    const near = [lv[lo], lv[lo - 1]].filter(Boolean).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
-    if (near && Math.abs(near[0] - t) <= LIVE_WINDOW) return near[1];
+    // same rule the NAV of a day end follows (measuredAt): the reading just before it, or between the two around it
+    let lo = 0, hi = lv.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (lv[m][0] <= t) lo = m + 1; else hi = m; }
+    const a = lv[lo - 1], b = lv[lo];
+    const okA = a && t - a[0] <= LIVE_WINDOW, okB = b && b[0] - t <= LIVE_WINDOW;
+    if (okA && (!okB || t - a[0] <= 6 * 60e3)) return a[1];
+    if (okA && okB) return a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0]);
+    if (okB) return b[1];
   }
   // a contract token with no listing, no market and no pool of its own has no price but the fund's own swaps:
   // never one borrowed from its symbol (a cached series from before this rule included)

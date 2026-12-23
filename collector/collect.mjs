@@ -153,20 +153,34 @@ const keysNeeded = new Set([...H.map((h) => h.key), ...events.flatMap((e) => [..
 // Historical prices are the slow part (GeckoTerminal rate limits): refresh them once an hour, or when a token
 // appears that has no history yet. In between, the cached series are used (current prices are always live).
 {
-  const stale = firstPxFix || !state.lastPriceHistory || Date.now() - state.lastPriceHistory > 55 * 60e3 || process.env.FORCE_PRICE_HISTORY;
-  // Solana tokens have no Hyperliquid market: their history comes from their most liquid GeckoTerminal pool
-  // (looked up once; a token with no pool yet is looked up again once a day)
+  // Where each token's price history comes from is remembered for good. A token that was sold has no live price and used
+  // to lose its pool with it: its past was then valued at the fund's nearest swap (AI, 18/12: ~1.200 off for hours), and
+  // a Solana token never got its pool back, so its history froze (RINGS, 21/12: still at the price of 6/12).
+  // Only for tokens with a real price (now, or a history already read) or that the fund swapped: never for airdropped spam.
+  state.pools ||= {};
+  let newPool = false;
+  const swapped = new Set(events.filter((e) => e.type === 'swap').flatMap((e) => [...e.ins, ...e.outs].map(([k]) => k)));
   for (const k of keysNeeded) {
     const t = TOK[k];
-    if (!t || t.net !== 'Solana' || !t.mint || t.native || t.pool || !PX[k]?.px || isStableGroup(t.group) || hasHistory(k)) continue; // priced tokens only (airdropped spam has no price)
-    const c = state.solPool[t.mint];
-    if (c?.a) { t.pool = c.a; continue; }
-    if (c && Date.now() - c.t < 864e5) continue;
-    try { const a = await gtTopPool('solana', t.mint); state.solPool[t.mint] = { a, t: Date.now() }; if (a) { t.pool = a; state.noHistory = (state.noHistory || []).filter((x) => x !== k); } } catch (e) { if (/404/.test(e.message)) state.solPool[t.mint] = { a: null, t: Date.now() }; else warn(`Pool de ${t.sym}: ${e.message}`); }
+    if (!t || t.native || !(t.addr || t.mint) || isStableGroup(t.group)) continue;
+    const net = t.gtNet || (t.net === 'Solana' ? 'solana' : null); if (!net) continue;
+    const c = state.pools[k];
+    if (t.pool) { if (!c?.a) { state.pools[k] = { a: t.pool, net }; newPool = true; } continue; }
+    if (c?.a) { reg(k, { pool: c.a, gtNet: c.net }); continue; }
+    const old = t.mint && state.solPool[t.mint]?.a;
+    if (old) { state.pools[k] = { a: old, net }; reg(k, { pool: old, gtNet: net }); newPool = true; continue; }
+    if (!(PX[k]?.px > 0) && !state.px[k]?.length && !swapped.has(k)) continue;
+    if (c && Date.now() - c.t < 864e5) continue; // no pool found: looked up again once a day
+    try { const a = await gtTopPool(net, t.addr || t.mint); state.pools[k] = { a, net, t: Date.now() }; if (a) { reg(k, { pool: a, gtNet: net }); newPool = true; state.noHistory = (state.noHistory || []).filter((x) => x !== k); } } catch (e) { if (/404/.test(e.message)) state.pools[k] = { a: null, t: Date.now() }; else warn(`Pool de ${t.sym}: ${e.message}`); }
   }
+  const stale = firstPxFix || newPool || !state.lastPriceHistory || Date.now() - state.lastPriceHistory > 55 * 60e3 || process.env.FORCE_PRICE_HISTORY;
+  // a token the fund no longer holds only needs its history until it left
+  const heldNow = new Set(H.map((h) => h.key)), lastMove = {};
+  for (const e of events) for (const [k] of [...e.ins, ...e.outs]) lastMove[k] = Math.max(lastMove[k] || 0, e.t || 0);
+  const histTo = (k) => (heldNow.has(k) || TOK[k]?.native || !lastMove[k] ? Date.now() : Math.min(Date.now(), lastMove[k] + 2 * 3600e3));
   const missing = [...keysNeeded].filter((k) => !hasHistory(k) && TOK[k]);
   const todo = stale ? [...keysNeeded] : missing.filter((k) => !(state.noHistory || []).includes(k));
-  await timed(stale ? 'Precios históricos' : 'Precios históricos (solo nuevos)', async () => { for (const k of todo) { try { await ensureHistory(k, histFrom); } catch (e) { warn(`Precio histórico ${TOK[k]?.sym}: ${e.message}`); } } });
+  await timed(stale ? 'Precios históricos' : 'Precios históricos (solo nuevos)', async () => { for (const k of todo) { try { await ensureHistory(k, histFrom, histTo(k)); } catch (e) { warn(`Precio histórico ${TOK[k]?.sym}: ${e.message}`); } } });
   if (stale) { state.lastPriceHistory = Date.now(); state.noHistory = [...keysNeeded].filter((k) => !hasHistory(k)); }
 }
 
@@ -568,6 +582,7 @@ const filledT = new Set(); // chart points that fill a hole of the measured seri
     recon.push([t, round(v, 2)]);
   }
   recon.reverse();
+  recon.push([now, navNow]); // the hour in progress ends at this run's NAV
   // between two grid hours the result (value minus contributions) is interpolated, so a tranche is a step and not a ramp
   const reconAt = (t) => { let a = null; for (const p of recon) { if (p[0] <= t) a = p; else { if (!a) return null; const ra = a[1] - aportesUntil(a[0]), rp = p[1] - aportesUntil(p[0]); return ra + (rp - ra) * (t - a[0]) / (p[0] - a[0]) + aportesUntil(t); } } return a ? a[1] - aportesUntil(a[0]) + aportesUntil(t) : null; };
   // Holes in the measured series: runs that were held by a grave check store no point (15-16/12: 22 h while Elysium
