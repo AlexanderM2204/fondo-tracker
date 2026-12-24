@@ -287,13 +287,17 @@ async function blockscoutHistory(c, w, S) {
       S.tok[addr] ||= { sym: tk.symbol || '?', name: tk.name || tk.symbol || '?', dec: parseInt(tk.decimals || '18', 10), logo: tk.icon_url };
       S.logs[id] = { bs: true, tx: it.transaction_hash, block: it.block_number, t: Date.parse(it.timestamp), token: addr, from: it.from?.hash?.toLowerCase(), to: it.to?.hash?.toLowerCase(), raw: it.total?.value || '0' };
     });
+    // failed transactions were skipped until 2026-12-24 and their gas went missing: the list is read whole once more
+    const again = !S.failRound?.[w.id];
     await crawl('transactions', (it) => {
-      if (S.txs[it.hash]?.bs) return 'known';
-      if (it.status && it.status !== 'ok') return;
-      const v = Number(BigInt(it.value || '0')) / 1e18;
+      if (S.txs[it.hash]?.bs) return again ? undefined : 'known';
+      const ok = !it.status || it.status === 'ok'; // a failed transaction moves nothing but its gas is paid
+      if (!ok && it.from?.hash?.toLowerCase() !== me) return;
+      const v = ok ? Number(BigInt(it.value || '0')) / 1e18 : 0;
       if (it.to?.hash?.toLowerCase() === me && it.from?.hash?.toLowerCase() !== me && v > 0) S.inflows[`${it.hash}|direct`] = { wallet: w.id, t: Date.parse(it.timestamp), block: it.block_number, value: v, from: it.from?.hash?.toLowerCase(), tx: it.hash };
-      S.txs[it.hash] = { bs: true, t: Date.parse(it.timestamp), block: it.block_number, from: it.from?.hash?.toLowerCase(), to: it.to?.hash?.toLowerCase(), value: v, fee: it.from?.hash?.toLowerCase() === me ? Number(BigInt(it.fee?.value || '0')) / 1e18 : 0 };
+      S.txs[it.hash] = { bs: true, ok, t: Date.parse(it.timestamp), block: it.block_number, from: it.from?.hash?.toLowerCase(), to: it.to?.hash?.toLowerCase(), value: v, fee: it.from?.hash?.toLowerCase() === me ? Number(BigInt(it.fee?.value || '0')) / 1e18 : 0 };
     });
+    (S.failRound ||= {})[w.id] = 1;
     await crawl('internal-transactions', (it) => {
       const id = `${it.transaction_hash}|i${it.index}`;
       if (S.inflows[id]) return 'known';
@@ -445,8 +449,9 @@ function buildEvents(c, wallets, S) {
     }
   }
   for (const [hash, tx] of Object.entries(S.txs)) {
-    const w = byAddr.get(tx.from); if (!w || tx.ok === false) continue;
+    const w = byAddr.get(tx.from); if (!w) continue;
     const g = get(hash, w); g.t ||= tx.t; g.fee = tx.fee;
+    if (tx.ok === false) continue; // only its gas
     if (tx.value > 0) { g.outs[nk] = (g.outs[nk] || 0) + tx.value; g.cps.add(tx.to); }
     if (tx.nativeIn > 0) g.ins[nk] = (g.ins[nk] || 0) + tx.nativeIn;
   }
@@ -468,7 +473,10 @@ function buildEvents(c, wallets, S) {
     // net out tokens that went both ways in the same tx (routers returning dust)
     for (const k of Object.keys(g.ins)) if (g.outs[k]) { const d = g.ins[k] - g.outs[k]; delete g.ins[k]; delete g.outs[k]; if (d > 0) g.ins[k] = d; else if (d < 0) g.outs[k] = -d; }
     const ins = Object.entries(g.ins), outs = Object.entries(g.outs);
-    if (!ins.length && !outs.length) continue;
+    if (!ins.length && !outs.length) { // approval, contract call or failed transaction: only its gas (unread, it became a "withdrawal")
+      if (g.fee > 0) events.push({ t: g.t, net: c.net, wallet: g.wallet.id, type: 'fee', ins, outs, tx: g.tx, cp: null, feeNative: g.fee, feeKey: nk, label: 'Comisión de red' });
+      continue;
+    }
     const type = ins.length && outs.length ? 'swap' : ins.length ? 'in' : 'out';
     const cp = [...g.cps].find(Boolean) || null;
     events.push({ t: g.t, net: c.net, wallet: g.wallet.id, type, ins, outs, tx: g.tx, cp, feeNative: g.fee || 0, feeKey: nk, label: type === 'swap' ? 'Swap' : type === 'in' ? 'Recibido' : 'Enviado' });
@@ -484,6 +492,7 @@ function buildEvents(c, wallets, S) {
     if (f.tx && perTx.has(f.tx + '|' + w.id) && S.txs[f.tx]?.from === w.address.toLowerCase()) {
       const g = perTx.get(f.tx + '|' + w.id);
       if (!(S.txs[f.tx].nativeIn > 0)) { const ev = events.find((e) => e.tx === f.tx && e.wallet === w.id); if (ev) {
+        ev.cp ||= f.from;
         let q = f.value; const o = ev.outs.find(([x]) => x === nk); // a router returning part of the ETH sent
         if (o) { const d = Math.min(o[1], q); o[1] -= d; q -= d; if (o[1] <= 0) ev.outs.splice(ev.outs.indexOf(o), 1); }
         if (q > 0) { const k = ev.ins.find(([x]) => x === nk); if (k) k[1] += q; else ev.ins.push([nk, q]); }

@@ -19,6 +19,10 @@ function regSpot(name) {
   return reg(hlTokenKey(name), { net: 'Hyperliquid', sym: name, name: t?.fullName || name, group: groupOf(name), hlName: name, tokenId: t?.tokenId, evmContract: t?.evmContract?.address });
 }
 
+// The next page starts at the last time read, not after it: funding of every open market is paid at the same instant and
+// one order fills many times in a millisecond, so a page can end in the middle of one. Repeats are dropped by their id.
+const nextStart = (start, maxT) => (maxT > start ? maxT : start + 1);
+
 async function paged(type, user, startTime, extra = {}) {
   const all = []; let start = startTime;
   for (let i = 0; i < 40; i++) {
@@ -27,8 +31,7 @@ async function paged(type, user, startTime, extra = {}) {
     all.push(...r);
     if (r.length < 500) break;
     const maxT = Math.max(...r.map((x) => x.time));
-    if (maxT + 1 <= start) break;
-    start = maxT + 1;
+    start = nextStart(start, maxT);
   }
   return all;
 }
@@ -118,9 +121,13 @@ export async function hyperliquidWallet(w, st, fundAddrs) {
     }
   } catch (e) { warn('Hyperliquid vaults: ' + e.message); }
 
+  // everything is read whole once more: until 2026-12-24 a payment or fill at the end of a page could be skipped, and the
+  // incremental reading never went back for it
+  const whole = (S.whole ||= {});
+
   // ---- fills from day 0 (cached; the API only keeps the latest 10.000)
   try {
-    let start = S.lastFill ? S.lastFill - 60e3 : 0, n = 0;
+    let start = whole.fills && S.lastFill ? S.lastFill - 60e3 : 0, n = 0;
     for (let page = 0; page < 20; page++) {
       const f = await hlPost({ type: 'userFillsByTime', user: w.address, startTime: start, aggregateByTime: false });
       if (!f?.length) break;
@@ -131,21 +138,24 @@ export async function hyperliquidWallet(w, st, fundAddrs) {
       const maxT = Math.max(...f.map((x) => x.time));
       S.lastFill = Math.max(S.lastFill, maxT);
       if (f.length < 2000) break;
-      start = maxT + 1;
+      start = nextStart(start, maxT);
     }
+    whole.fills = 1;
     log(`Hyperliquid ${w.id}: ${Object.keys(S.fills).length} fills (${n} leídos)`);
   } catch (e) { warn('Hyperliquid fills: ' + e.message); }
   try {
-    for (const x of await paged('userFunding', w.address, S.lastFunding ? S.lastFunding - 60e3 : 0)) {
+    for (const x of await paged('userFunding', w.address, whole.funding && S.lastFunding ? S.lastFunding - 60e3 : 0)) {
       const d = x.delta; S.funding[`${x.time}|${d.coin}`] = { t: x.time, coin: d.coin, usdc: +d.usdc, szi: +d.szi };
       S.lastFunding = Math.max(S.lastFunding, x.time);
     }
+    whole.funding = 1;
   } catch (e) { warn('Hyperliquid funding: ' + e.message); }
   try {
-    for (const x of await paged('userNonFundingLedgerUpdates', w.address, S.lastLedger ? S.lastLedger - 60e3 : 0)) {
+    for (const x of await paged('userNonFundingLedgerUpdates', w.address, whole.ledger && S.lastLedger ? S.lastLedger - 60e3 : 0)) {
       S.ledger[`${x.time}|${x.hash}|${x.delta.type}`] = { t: x.time, hash: x.hash, d: x.delta };
       S.lastLedger = Math.max(S.lastLedger, x.time);
     }
+    whole.ledger = 1;
   } catch (e) { warn('Hyperliquid movimientos: ' + e.message); }
 
   // ---- account value history (whole HL account: spot + perps)
@@ -202,8 +212,8 @@ export async function hyperliquidWallet(w, st, fundAddrs) {
       default: break; // accountClassTransfer, cStakingTransfer, vault moves: internal to the account
     }
   }
-  out.funding = Object.values(S.funding).sort((a, b) => a.t - b.t);
-  out.fills = fills;
+  out.funding = Object.values(S.funding).map((f) => ({ ...f, wallet: w.id })).sort((a, b) => a.t - b.t);
+  out.fills = fills.map((f) => ({ ...f, wallet: w.id }));
   out.unified = unified;
   return out;
 }
@@ -232,16 +242,18 @@ export function hyperliquidBack({ usdNow, open, fills, funding, usdcMoves }, mar
   };
 }
 
-// Rebuild perp positions from fills: a position runs from size 0 until it returns to 0 or flips sign.
+// Rebuild perp positions from fills: a position runs from size 0 until it returns to 0 or flips sign. Two wallets trading
+// the same market are two positions. openSince is keyed by "<wallet>|<coin>".
 export function closedPositions(fills, funding, levSeen) {
   const byCoin = {};
-  for (const f of fills) if (!(f.coin.startsWith('@') || f.coin.includes('/'))) (byCoin[f.coin] ||= []).push(f);
+  for (const f of fills) if (!(f.coin.startsWith('@') || f.coin.includes('/'))) (byCoin[`${f.wallet || ''}|${f.coin}`] ||= []).push(f);
   const closed = [], openSince = {};
-  for (const [coin, list] of Object.entries(byCoin)) {
+  for (const [id, list] of Object.entries(byCoin)) {
+    const { coin, wallet } = list[0], mine = (x) => x.coin === coin && x.wallet === wallet;
     list.sort((a, b) => a.t - b.t);
     let pos = null;
     const finish = (t) => {
-      const fund = funding.filter((x) => x.coin === coin && x.t >= pos.open && x.t <= t).reduce((a, x) => a + x.usdc, 0);
+      const fund = funding.filter((x) => mine(x) && x.t >= pos.open && x.t <= t).reduce((a, x) => a + x.usdc, 0);
       closed.push({ coin, name: coin.includes(':') ? coin.split(':')[1] : coin, venue: venueOf(coin.includes(':') ? coin.split(':')[0] : ''), side: pos.side, size: pos.outSz, maxSize: pos.maxSz, entry: basisOf(pos), exit: pos.outNtl / pos.outSz, gross: pos.pnl, fees: pos.fee, funding: fund, net: pos.pnl - pos.fee + fund, open: pos.open, close: t, lev: levSeen[coin] ?? null, logo: `https://app.hyperliquid.xyz/coins/${coin}.svg` });
       pos = null;
     };
@@ -269,14 +281,14 @@ export function closedPositions(fills, funding, levSeen) {
     // a position still open that was partly closed: its realized part is shown as its own row (with all fees and funding
     // paid so far on the position), so the closed rows add up to the realized total
     if (pos && pos.outSz > 0) {
-      const fund = funding.filter((x) => x.coin === coin && x.t >= pos.open).reduce((a, x) => a + x.usdc, 0);
+      const fund = funding.filter((x) => mine(x) && x.t >= pos.open).reduce((a, x) => a + x.usdc, 0);
       closed.push({ coin, name: coin.includes(':') ? coin.split(':')[1] : coin, venue: venueOf(coin.includes(':') ? coin.split(':')[0] : ''), side: pos.side, size: pos.outSz, entry: basisOf(pos), exit: pos.outNtl / pos.outSz, gross: pos.pnl, fees: pos.fee, funding: fund, net: pos.pnl - pos.fee + fund, open: pos.open, close: pos.lastOut, lev: levSeen[coin] ?? null, partial: true, logo: `https://app.hyperliquid.xyz/coins/${coin}.svg` });
     }
     if (pos) {
       // what an open position has already realized (opening fees, funding) and is not in any row yet: only when it
       // has no partial-close row, which already carries all of it
-      const fund = funding.filter((x) => x.coin === coin && x.t >= pos.open).reduce((a, x) => a + x.usdc, 0);
-      openSince[coin] = { open: pos.open, realized: pos.pnl - (pos.outSz ? pos.fee * pos.outSz / (pos.inSz || 1) : 0), fees: pos.fee, partialPnl: pos.pnl, notInRows: pos.outSz > 0 ? 0 : pos.pnl - pos.fee + fund };
+      const fund = funding.filter((x) => mine(x) && x.t >= pos.open).reduce((a, x) => a + x.usdc, 0);
+      openSince[id] = { open: pos.open, realized: pos.pnl - (pos.outSz ? pos.fee * pos.outSz / (pos.inSz || 1) : 0), fees: pos.fee, partialPnl: pos.pnl, notInRows: pos.outSz > 0 ? 0 : pos.pnl - pos.fee + fund };
     }
   }
   closed.sort((a, b) => b.close - a.close);

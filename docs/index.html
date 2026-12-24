@@ -247,7 +247,8 @@ td a.ext{color:var(--fg-3);text-decoration:none;font-size:12px}
 .sumline{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:12.5px;color:var(--fg-2);margin-bottom:10px}
 .sumline b{font-family:var(--mono);font-weight:500}
 @media (max-width:640px){.pb{grid-template-columns:minmax(0,1fr) 84px 62px}.pb .pbt{display:none}}
-@media (max-width:480px){.kpi .val{font-size:19px}.kpi.hero .val{font-size:25px}.br{grid-template-columns:22px 92px 1fr 78px}.ar{grid-template-columns:28px minmax(0,1fr) auto}.ar .pc{display:none}.search{width:100%}}
+@media (max-width:480px){.cal{gap:3px}.cell{padding:6px 3px 7px}.cell .v{font-size:10.5px;letter-spacing:-.04em}.kpi .val{font-size:clamp(15px,4.9vw,19px)}.kpi.hero .val{font-size:25px}.br{grid-template-columns:22px 92px 1fr 78px}.ar{grid-template-columns:28px minmax(0,1fr) auto}.ar .pc{display:none}.search{width:100%}}
+@media (max-width:350px){.cell{padding:6px 2px 7px}.cell .v{font-size:9.5px;letter-spacing:-.06em}}
 /* ---- iPad / tablets and touch screens ---- */
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{-webkit-tap-highlight-color:transparent}
@@ -611,7 +612,7 @@ bfEl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)retur
 function renderTokens(){
   const rows=TOK.filter(t=>bf==='all'||t.block===bf);
   document.getElementById('tokens').innerHTML=`<tr><th>Token</th><th>Redes</th><th class="r">Precio</th><th class="r">24h</th><th class="r">Cantidad</th><th class="r">Valor</th><th class="r">% NAV</th><th class="r">Costo prom.</th><th class="r">PnL total</th></tr>`+
-  (rows.length?rows.map(t=>`<tr class="click" data-tok="${esc(t.sym)}" tabindex="0"><td><div class="asset">${tokLogo(t.sym)}<div><div>${esc(t.sym)}</div><div class="muted" style="font-size:11px">${esc(t.name)} · ${esc(t.cat)}</div></div></div></td><td><span class="chains">${[...new Set(t.per.map(p=>p.net))].map(n=>chainBadge(n)).join('')}</span></td><td class="r num">${fmt(t.px,pd(t.px))}</td><td class="r num ${cls(t.ch)}">${t.ch?sgn(t.ch,2,'%'):'—'}</td><td class="r num">${fmt(t.qty,qd(t.qty))}</td><td class="r num">${usd(t.val)}</td><td class="r num">${fmt(t.val/NAV*100,1)}%</td><td class="r num muted">${t.avg!=null&&t.block!=='cash'?fmt(t.avg,pd(t.avg)):'—'}</td><td class="r num ${cls(t.pnl)}">${t.pnl!=null?`${sgn(t.pnl)} <span style="opacity:.8">(${sgn(t.pnlPct,1,'%')})</span>`:'—'}</td></tr>`).join(''):'<tr><td colspan="9" class="empty-note">No hay tokens en este bloque.</td></tr>');
+  (rows.length?rows.map(t=>`<tr class="click" data-tok="${esc(t.sym)}" tabindex="0"><td><div class="asset">${tokLogo(t.sym)}<div><div>${esc(t.sym)}</div><div class="muted" style="font-size:11px">${esc(t.name)} · ${esc(t.cat)}</div></div></div></td><td><span class="chains">${[...new Set(t.per.map(p=>p.net))].map(n=>chainBadge(n)).join('')}</span></td><td class="r num">${fmt(t.px,pd(t.px))}</td><td class="r num ${cls(t.ch)}">${t.ch?sgn(t.ch,2,'%'):'—'}</td><td class="r num">${fmt(t.qty,qd(t.qty))}</td><td class="r num">${usd(t.val)}</td><td class="r num">${fmt(t.val/NAV*100,1)}%</td><td class="r num muted">${t.avg!=null&&t.block!=='cash'?fmt(t.avg,pd(t.avg)):'—'}</td><td class="r num ${cls(t.pnl)}">${t.pnl!=null?`${sgn(t.pnl)} <span style="opacity:.8">(${t.pnlPct!=null?sgn(t.pnlPct,1,'%'):'—'})</span>`:'—'}</td></tr>`).join(''):'<tr><td colspan="9" class="empty-note">No hay tokens en este bloque.</td></tr>');
 }
 
 // ---------- perps
@@ -762,39 +763,44 @@ function renderPnl(){
   const el=document.getElementById('pnlBars'); if(!D.positions){el.innerHTML='';return}
   const rows=D.positions.filter(p=>Math.abs(p.total)>=1).map(p=>({key:p.g,name:p.name,sym:p.g,total:p.total,pct:p.pct,status:p.status}));
   rows.push({key:'__perps',name:'Perps',sym:'PERPS',total:D.pnlSplit.perps,pct:null,sub:`Hyperliquid y trade[XYZ] · ${D.perpStats.closedCount} cerradas`});
-  if(Math.abs(D.pnlSplit.otros)>=1) rows.push({key:'__otros',name:'Puentes y comisiones',sym:'—',total:D.pnlSplit.otros,pct:null,sub:'mover fondos entre redes y posiciones en protocolos'});
+  const sinExp=D.pnlSplit.sinExplicar||0, big=Math.abs(sinExp)>25, varios=D.pnlSplit.varios||0, puentes=D.pnlSplit.otros-varios-(big?sinExp:0); // up to 25 is rounding, like in the daily split
+  if(big) rows.push({key:'__sinexp',name:'Sin explicar',sym:'—',total:sinExp,pct:null,sub:'parte del resultado que no sale de tokens, perps ni puentes; hay que revisarla'});
+  if(Math.abs(varios)>=1) rows.push({key:'__varios',name:'Recompensas y otras entradas',sym:'—',total:varios,pct:null,sub:'recompensas, y dólares de direcciones desconocidas (no cuentan como aporte)'});
+  if(Math.abs(puentes)>=1) rows.push({key:'__otros',name:'Puentes y comisiones',sym:'—',total:puentes,pct:null,sub:'mover fondos entre redes y posiciones en protocolos'});
   rows.sort((a,b)=>b.total-a.total);
   const max=Math.max(1,...rows.map(r=>Math.abs(r.total)));
   // pages of 10 rows, so the panel stays short as the fund trades more assets
   const pages=Math.max(1,Math.ceil(rows.length/PNL_PER)); pnlPage=Math.min(pnlPage,pages-1);
   const pg=document.getElementById('pnlPager');
   pg.innerHTML=pages>1?`<button type="button" data-pg="-1" aria-label="Página anterior" aria-disabled="${pnlPage===0}">‹</button><span class="num">${pnlPage*PNL_PER+1}–${Math.min(rows.length,(pnlPage+1)*PNL_PER)} de ${rows.length}</span><button type="button" data-pg="1" aria-label="Página siguiente" aria-disabled="${pnlPage===pages-1}">›</button>`:'';
-  el.innerHTML=rows.slice(pnlPage*PNL_PER,(pnlPage+1)*PNL_PER).map(r=>{const w=Math.abs(r.total)/max*50; const logo=r.key==='__perps'?tokLogo('PERPS',{logo:'https://app.hyperliquid.xyz/coins/HYPE.svg'}):r.key==='__otros'?tokLogo('·'):tokLogo(r.sym);
-    return `<div class="pb" tabindex="0" role="button" data-pnl="${esc(r.key)}"><div class="asset">${logo}<div style="min-width:0"><div>${esc(r.name)}${r.status?`<span class="chip2 ${r.status==='abierta'?'open':''}">${r.status==='abierta'?'Abierta':'Cerrada'}</span>`:''}</div><div class="muted" style="font-size:11px">${esc(r.sub||r.sym)}</div></div></div>
+  el.innerHTML=rows.slice(pnlPage*PNL_PER,(pnlPage+1)*PNL_PER).map(r=>{const w=Math.abs(r.total)/max*50; const logo=r.key==='__perps'?tokLogo('PERPS',{logo:'https://app.hyperliquid.xyz/coins/HYPE.svg'}):r.key.startsWith('__')?tokLogo('·'):tokLogo(r.sym);
+    return `<div class="pb" tabindex="0" role="button" data-pnl="${esc(r.key)}"><div class="asset">${logo}<div style="min-width:0"><div>${esc(r.name)}${r.status?`${stChip(r.status)}`:''}</div><div class="muted" style="font-size:11px">${esc(r.sub||r.sym)}</div></div></div>
     <div class="pbt"><span class="mid"></span><span class="b" style="${r.total>=0?`left:50%;width:${w}%;background:var(--up)`:`right:50%;width:${w}%;background:var(--down)`}"></span></div>
     <span class="num r ${cls(r.total)}" style="text-align:right">${sgn(r.total)}</span><span style="text-align:right">${r.pct!=null?`<span class="pctb ${cls(r.pct)}">${sgn(r.pct,1,'%')}</span>`:''}</span></div>`}).join('');
 }
 document.getElementById('pnlPager').addEventListener('click',e=>{const b=e.target.closest('[data-pg]'); if(!b||b.getAttribute('aria-disabled')==='true') return; pnlPage+=+b.dataset.pg; renderPnl();});
-document.getElementById('pnlBars').addEventListener('click',e=>{const r=e.target.closest('[data-pnl]'); if(!r) return; const k=r.dataset.pnl; if(k==='__perps') go('perps'); else if(k==='__ingreso') go('capital'); else if(k!=='__otros') openTok(k);});
-document.getElementById('pnlBars').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.pnl){const k=e.target.dataset.pnl; if(k==='__perps') go('perps'); else if(k!=='__otros') openTok(k);}});
+document.getElementById('pnlBars').addEventListener('click',e=>{const r=e.target.closest('[data-pnl]'); if(!r) return; const k=r.dataset.pnl; if(k==='__perps') go('perps'); else if(k==='__ingreso') go('capital'); else if(!k.startsWith('__')) openTok(k);});
+document.getElementById('pnlBars').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.pnl){const k=e.target.dataset.pnl; if(k==='__perps') go('perps'); else if(!k.startsWith('__')) openTok(k);}});
 
 // ---------- spot positions (Jupiter / pump.fun style)
 let posF='all';
+// 'sin precio': the fund holds it but no source prices it, so it counts as 0 in the NAV
+function stChip(st){return st==='abierta'?'<span class="chip2 open">Abierta</span>':st==='sin precio'?'<span class="chip2" style="color:var(--s4);border-color:var(--s4)" title="ninguna fuente le da precio: cuenta como 0 en el NAV">Sin precio</span>':'<span class="chip2">Cerrada</span>';}
 const posFEl=document.getElementById('posFilter');
 posFEl.innerHTML=[['all','Todas'],['abierta','Abiertas'],['cerrada','Cerradas']].map(([id,n])=>`<button type="button" data-p="${id}" aria-pressed="${id==='all'}">${n}</button>`).join('');
 posFEl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;posF=b.dataset.p;posFEl.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));renderPos()});
 function renderPos(){
-  const all=D.positions||[], rows=all.filter(p=>posF==='all'||p.status===posF);
+  const all=D.positions||[], rows=all.filter(p=>posF==='all'||(posF==='cerrada')===(p.status==='cerrada'));
   const win=all.filter(p=>p.total>0), lose=all.filter(p=>p.total<0), real=all.reduce((a,p)=>a+p.realized,0), unr=all.reduce((a,p)=>a+p.unreal,0);
   document.getElementById('posSum').innerHTML=`<span>Ganadoras <b class="up">${win.length}</b></span><span>Perdedoras <b class="down">${lose.length}</b></span><span>Realizado <b class="${cls(real)}">${sgn(real)}</b></span><span>No realizado <b class="${cls(unr)}">${sgn(unr)}</b></span><span>Total tokens <b class="${cls(real+unr)}">${sgn(real+unr)}</b></span>`;
   const px=v=>v!=null?fmt(v,pd(v)):'—';
   document.getElementById('posTable').innerHTML=`<tr><th>Token</th><th class="r">Compras / ventas</th><th class="r">Entrada prom.</th><th class="r">Invertido</th><th class="r">Salida prom.</th><th class="r">Recibido</th><th class="r">Valor actual</th><th class="r">Realizado</th><th class="r">No realizado</th><th class="r">PnL total</th><th class="r">%</th></tr>`+
-  (rows.length?rows.map(p=>`<tr class="click" data-tok="${esc(p.g)}" tabindex="0"><td><div class="asset">${tokLogo(p.g)}<div><div>${esc(p.g)}<span class="chip2 ${p.status==='abierta'?'open':''}">${p.status==='abierta'?'Abierta':'Cerrada'}</span></div><div class="muted" style="font-size:11px">${esc(p.name)}</div></div></div></td><td class="r num muted">${p.buys} / ${p.sells}</td><td class="r num">${px(p.avgEntry)}</td><td class="r num">${usd(p.spent)}</td><td class="r num">${px(p.avgExit)}</td><td class="r num">${p.received?usd(p.received):'—'}</td><td class="r num">${p.val>=1?usd(p.val):'—'}</td><td class="r num ${cls(p.realized)}">${Math.abs(p.realized)>=0.5?sgn(p.realized):'—'}</td><td class="r num ${cls(p.unreal)}">${Math.abs(p.unreal)>=0.5?sgn(p.unreal):'—'}</td><td class="r num ${cls(p.total)}"><b>${sgn(p.total)}</b></td><td class="r"><span class="pctb ${cls(p.pct)}">${p.pct!=null?sgn(p.pct,1,'%'):'—'}</span></td></tr>`).join(''):'<tr><td colspan="11" class="empty-note">Sin posiciones en este filtro.</td></tr>');
+  (rows.length?rows.map(p=>`<tr class="click" data-tok="${esc(p.g)}" tabindex="0"><td><div class="asset">${tokLogo(p.g)}<div><div>${esc(p.g)}${stChip(p.status)}</div><div class="muted" style="font-size:11px">${esc(p.name)}</div></div></div></td><td class="r num muted">${p.buys} / ${p.sells}</td><td class="r num">${px(p.avgEntry)}</td><td class="r num">${usd(p.spent)}</td><td class="r num">${px(p.avgExit)}</td><td class="r num">${p.received?usd(p.received):'—'}</td><td class="r num">${p.val>=1?usd(p.val):'—'}</td><td class="r num ${cls(p.realized)}">${Math.abs(p.realized)>=0.5?sgn(p.realized):'—'}</td><td class="r num ${cls(p.unreal)}">${Math.abs(p.unreal)>=0.5?sgn(p.unreal):'—'}</td><td class="r num ${cls(p.total)}"><b>${sgn(p.total)}</b></td><td class="r"><span class="pctb ${cls(p.pct)}">${p.pct!=null?sgn(p.pct,1,'%'):'—'}</span></td></tr>`).join(''):'<tr><td colspan="11" class="empty-note">Sin posiciones en este filtro.</td></tr>');
 }
 function posBlock(p){
   if(!p) return '';
   const px=v=>v!=null?fmt(v,pd(v)):'—';
-  return `<div><div class="subh" style="margin-top:4px">Tu posición <span class="chip2 ${p.status==='abierta'?'open':''}">${p.status==='abierta'?'Abierta':'Cerrada'}</span></div>
+  return `<div><div class="subh" style="margin-top:4px">Tu posición ${stChip(p.status)}</div>
   <div class="kv"><div><div class="k">Entrada promedio</div><div class="v num">${px(p.avgEntry)}</div></div><div><div class="k">Total invertido</div><div class="v num">${usd(p.spent)}</div></div><div><div class="k">Salida promedio</div><div class="v num">${px(p.avgExit)}</div></div><div><div class="k">Total recibido</div><div class="v num">${p.received?usd(p.received):'—'}</div></div><div><div class="k">Realizado</div><div class="v num ${cls(p.realized)}">${sgn(p.realized)}</div></div><div><div class="k">No realizado</div><div class="v num ${cls(p.unreal)}">${sgn(p.unreal)}</div></div><div style="grid-column:1/-1"><div class="k">PnL total</div><div class="v num ${cls(p.total)}">${sgn(p.total)} <span class="pctb ${cls(p.pct)}">${p.pct!=null?sgn(p.pct,1,'%'):'—'}</span> <span class="muted" style="font-size:12px">${p.buys} compras · ${p.sells} ventas</span></div></div></div></div>`;
 }
 
@@ -829,12 +835,12 @@ document.getElementById('cal').addEventListener('keydown',e=>{if((e.key==='Enter
 const drawer=document.getElementById('drawer'), scrim=document.getElementById('scrim'); let lastFocus=null;
 function openTok(sym){
   const P=(D.positions||[]).find(x=>x.g===sym);
-  const t=TOK.find(x=>x.sym===sym)||(P?{sym,name:P.name,cat:(P.cat||'Cripto')+' · posición cerrada',px:null,ch:null,val:0,avg:P.avgCost,block:'crypto',pnl:P.total,pnlPct:P.pct,desc:P.desc,descAuto:P.descAuto,web:P.web,x:P.x,expl:P.expl,per:[],chart:P.chart,closed:true}:null); if(!t) return;
+  const t=TOK.find(x=>x.sym===sym)||(P?{sym,name:P.name,cat:(P.cat||'Cripto')+(P.status==='cerrada'?' · posición cerrada':P.status==='sin precio'?' · sin precio: cuenta como 0 en el NAV':' · vale menos de US$ 1'),px:null,ch:null,val:0,avg:P.avgCost,block:'crypto',pnl:P.total,pnlPct:P.pct,desc:P.desc,descAuto:P.descAuto,web:P.web,x:P.x,expl:P.expl,per:[],chart:P.chart,closed:true}:null); if(!t) return;
   lastFocus=document.activeElement;
   const mv=D.txs.filter(x=>[...x.ins,...x.outs].some(([s])=>s===sym)).slice(0,30);
   const link=(u,l)=>safeUrl(u)?`<a href="${safeUrl(u)}" target="_blank" rel="noopener">${l} ↗</a>`:'';
   drawer.innerHTML=`<div class="head">${tokLogo(sym)}<div><h2 id="dTitle">${esc(t.name)}</h2><div class="muted">${esc(sym)} · ${esc(t.cat)}</div></div><button class="close" id="dClose" aria-label="Cerrar">×</button></div>
-  ${t.closed?'':`<div class="kv"><div><div class="k">Precio</div><div class="v num">${fmt(t.px,pd(t.px))} <span class="${cls(t.ch)}" style="font-size:12px">${t.ch?sgn(t.ch,2,'%'):''}</span></div></div><div><div class="k">Valor en el fondo</div><div class="v num">${usd(t.val)}</div></div><div><div class="k">Costo promedio</div><div class="v num">${t.avg!=null&&t.block!=='cash'?fmt(t.avg,pd(t.avg)):'—'}</div></div><div><div class="k">PnL total</div><div class="v num ${cls(t.pnl)}">${t.pnl!=null?`${sgn(t.pnl)} <span style="font-size:12px">(${sgn(t.pnlPct,1,'%')})</span>`:'—'}</div></div></div>`}
+  ${t.closed?'':`<div class="kv"><div><div class="k">Precio</div><div class="v num">${fmt(t.px,pd(t.px))} <span class="${cls(t.ch)}" style="font-size:12px">${t.ch?sgn(t.ch,2,'%'):''}</span></div></div><div><div class="k">Valor en el fondo</div><div class="v num">${usd(t.val)}</div></div><div><div class="k">Costo promedio</div><div class="v num">${t.avg!=null&&t.block!=='cash'?fmt(t.avg,pd(t.avg)):'—'}</div></div><div><div class="k">PnL total</div><div class="v num ${cls(t.pnl)}">${t.pnl!=null?`${sgn(t.pnl)} <span style="font-size:12px">(${t.pnlPct!=null?sgn(t.pnlPct,1,'%'):'—'})</span>`:'—'}</div></div></div>`}
   ${posBlock(P)}
   <div>${!t.desc&&t.closed?'':`<p class="desc">${esc(t.desc||'Sin descripción.')}</p>${t.descAuto&&t.desc?'<div class="badge-auto">Descripción automática (en inglés, recortada).</div>':''}`}</div>
   <div class="links">${link(t.web,'Sitio web')}${link(t.x,'X')}${link(t.chart,'Gráfico')}${link(t.expl,'Explorador')}</div>

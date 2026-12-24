@@ -10,7 +10,8 @@ import { CHAINS, EXPLORERS, evmBalances, evmHistory } from './lib/evm.mjs';
 import { solanaWallet, solKey, SOL_MINT } from './lib/solana.mjs';
 import { tronWallet } from './lib/tron.mjs';
 import { groupMeta, MANUAL_TOKENS } from './lib/meta.mjs';
-import { tokenPositions, dailyBreakdown } from './lib/pnl.mjs';
+import { pairMoves } from './lib/pairs.mjs';
+import { tokenPositions, dailyBreakdown, bridgeResult } from './lib/pnl.mjs';
 import { hlPost } from './lib/tokens.mjs';
 import { loadAlerts, settleAlerts, activeRuns } from './lib/checks.mjs';
 
@@ -198,6 +199,10 @@ for (const e of events) {
     if (b.length && known(b) && a.length === 1 && !hasHistory(a[0][0])) { const v = value(b); if (v > 0) (TOK[a[0][0]].implied ||= []).push([e.t, v / a[0][1]]); }
   }
 }
+// Tokens the fund holds that no source prices. They count as 0 in the NAV, so they count as 0 in the reconstruction and in
+// the daily split too (never at the price the fund itself paid), and the page names them.
+const unpriced = new Set(holdings.filter((h) => !(PX[h.key]?.px > 0)).map((h) => h.key));
+const markAt = (k, t) => (unpriced.has(k) && !hasHistory(k) ? 0 : pxAt(k, t) || 0);
 const usdOf = (legs, t) => legs.reduce((a, [k, q]) => a + q * (pxAt(k, t) || 0), 0);
 
 // ------------------------------------------------------------------ tokens that are not the fund's
@@ -270,6 +275,14 @@ const keyOf = (e, k) => `${e.net}|${e.wallet}|${k}`;
     const stored = (state.inferredIn[pos] ||= []);
     const tol = Math.max(1e-9, px > 0 ? 0.5 / px : 1e-9);
     let sum = stored.reduce((a, x) => a + x.q, 0);
+    // Opening balances saved before 2026-12-24 are short of the gas of approvals and failed transactions, which was not
+    // read. It was there from the start: added to the opening balance once, or it would show up as money that came in today.
+    if (chainSources[net]?.source !== 'error' && !state.gasRound?.[pos]) {
+      const gas = events.filter((e) => e.type === 'fee' && e.net === net && e.wallet === wallet && e.feeKey === key).reduce((a, e) => a + e.feeNative, 0);
+      const add = Math.min(gas, left - sum);
+      if (stored[0]?.first && add > 0) { stored[0].q += add; sum += add; }
+      (state.gasRound ||= {})[pos] = 1;
+    }
     if (left > 0 && left * px >= 1 && left > sum + tol) {
       const firstHere = Math.min(...events.filter((e) => e.net === net && e.wallet === wallet && !e.inferred && e.t > 0).map((e) => e.t));
       const t = stored.length ? Date.now() : Number.isFinite(firstHere) ? firstHere - 1000 : list.length ? list[0][0] - 1000 : state.startMs;
@@ -316,42 +329,8 @@ if (CAPITAL) {
     else if (CAPITAL.fuentes?.gasInicialDesdeBlofin && e.initial && e.t <= DAY0 + 864e5 && e.ins.every(([k]) => TOK[k]?.native)) Object.assign(e, { capital: 'blofin', internal: true, label: 'Gas desde BloFin' });
   }
 }
-// Pair moves between the fund's own wallets and venues (bridges): an exit and an entry of similar value
-// within 48 h are internal. Unmatched entries/exits are contributions/withdrawals.
-{
-  const outs = events.filter((e) => e.type === 'out' && !e.ignored && !e.forced && e.usd >= 1).sort((a, b) => a.t - b.t);
-  const ins = events.filter((e) => e.type === 'in' && !e.internal && !e.income && !e.ignored && !e.forced && e.usd >= 1).sort((a, b) => a.t - b.t);
-  // every candidate pair, closest in time first: two entries of similar value minutes apart each get the exit that
-  // really matches them (taking them in order of arrival gave the first one an exit meant for the second)
-  const cand = [];
-  for (const i of ins) for (const o of outs) {
-    if (o.net === i.net && o.wallet === i.wallet) continue;
-    if (o.t > i.t + (i.inferred ? 6 * 3600e3 : 120e3) || o.t < i.t - 48 * 3600e3) continue; // the exit comes first (2 min tolerance; 6 h for inferred entries)
-    if (Math.abs(o.usd - i.usd) <= Math.max(3, 0.03 * o.usd)) cand.push({ i, o, gap: Math.abs(i.t - o.t) });
-  }
-  cand.sort((x, y) => x.gap - y.gap);
-  for (const { i, o } of cand) {
-    if (i.matched || o.matched) continue;
-    o.matched = i.matched = true; o.internal = i.internal = true; i.pair = o.net; o.pair = i.net; i.pairOut = o; o.pairIn = i;
-  }
-  // One exit that arrives in several pieces on one network: a bridge that pays out in parts, or native coin delivered
-  // without a readable transfer and found by balance at different runs. (17/12: 6.000 USDT left Solana and arrived on
-  // Robinhood Chain as ETH read in 3 pieces; with no pair the pieces counted as new capital and the exit as a protocol.)
-  // Each piece carries its share of the exit's value (pairUsd), so cost basis and bridge cost add up to the exit.
-  for (const o of outs) {
-    if (o.matched || o.usd < 50) continue;
-    const tol = Math.max(3, 0.03 * o.usd), byDest = {};
-    for (const i of ins) if (!i.matched && !(i.net === o.net && i.wallet === o.wallet) && i.t >= o.t - 120e3 && i.t <= o.t + (i.inferred ? 6 : 2) * 3600e3) (byDest[i.net + '|' + i.wallet] ||= []).push(i);
-    for (const list of Object.values(byDest)) {
-      let sum = 0; const got = [];
-      for (const i of list.sort((a, b) => a.t - b.t)) { if (sum + i.usd > o.usd + tol) continue; got.push(i); sum += i.usd; if (Math.abs(sum - o.usd) <= tol) break; }
-      if (got.length < 2 || Math.abs(sum - o.usd) > tol) continue;
-      o.matched = o.internal = true; o.pair = got[0].net; o.pairIn = got[0];
-      for (const i of got) Object.assign(i, { matched: true, internal: true, pair: o.net, pairOut: o, pairUsd: o.usd * i.usd / sum });
-      break;
-    }
-  }
-}
+// Bridges between the fund's own wallets and networks are internal. Unmatched entries/exits are contributions/withdrawals.
+pairMoves(events);
 // Protocol positions: a transaction the fund signed that sends tokens into a protocol (a position, a bet, a vault),
 // or gets them back, with no bridge explaining it, is neither a withdrawal nor an unknown entry. What came back minus
 // what went in is the result, counted with "otros" (an open position is not valued until it comes back).
@@ -368,7 +347,9 @@ for (const e of events) {
   if (e.type !== 'in' || e.internal || e.capital || e.ignored || e.forced || e.income || e.inferred || e.net === 'Hyperliquid') continue;
   e.ignored = true; e.unknown = true;
   unknownMax = Math.max(unknownMax, e.usd || 0);
-  if ((e.usd || 0) >= 5) warn(`Entrada desde una dirección desconocida en ${e.net}: ${round(e.usd, 2)} USD (${e.ins.map(([k, q]) => `${round(q, 4)} ${TOK[k]?.sym}`).join(', ')}). No se cuenta como aporte; avisá si fue tuya.`);
+  if ((e.usd || 0) < 5) continue;
+  log(`AVISO Entrada desde una dirección desconocida en ${e.net} (detalle en la página)`); // the log is public: no amounts
+  warnings.push(`Entrada desde una dirección desconocida en ${e.net}: ${round(e.usd, 2)} USD (${e.ins.map(([k, q]) => `${round(q, 4)} ${TOK[k]?.sym}`).join(', ')}). No se cuenta como aporte; avisá si fue tuya.`);
 }
 const tranches = [];
 const entryCosts = {}; // day -> on-ramp fees and what stayed in BloFin
@@ -447,7 +428,7 @@ const levSeen = Object.assign({}, ...Object.values(state.hl).map((s) => s.lev ||
   }
 }
 const { closed, openSince } = closedPositions(fills.sort((a, b) => a.t - b.t), funding, levSeen);
-for (const p of openPerps) p.since = openSince[p.coin]?.open || null;
+for (const p of openPerps) p.since = openSince[`${p.wallet}|${p.coin}`]?.open || null;
 for (const p of closed) { const margin = p.lev ? p.entry * (p.maxSize ?? p.size) / p.lev : null; p.margin = margin; p.pct = margin ? p.net / margin * 100 : p.net / (p.entry * p.size) * 100; p.pctBasis = margin ? 'margen' : 'nocional'; }
 const perpFees = fills.filter((f) => !(f.coin.startsWith('@') || f.coin.includes('/'))).reduce((a, f) => a + f.fee, 0);
 const perpClosedPnl = fills.filter((f) => !(f.coin.startsWith('@') || f.coin.includes('/'))).reduce((a, f) => a + f.cpnl, 0);
@@ -569,7 +550,7 @@ const filledT = new Set(); // chart points that fill a hole of the measured seri
     const t = grid[gi];
     while (di < deltas.length && deltas[di][0] > t) { const [, p, q] = deltas[di++]; pos[p] = (pos[p] || 0) - q; }
     let v = 0;
-    for (const [p, q] of Object.entries(pos)) { if (q <= 1e-12) continue; const key = p.split('|').slice(2).join('|'); v += q * (pxAt(key, t) || 0); }
+    for (const [p, q] of Object.entries(pos)) { if (q <= 1e-12) continue; const key = p.split('|').slice(2).join('|'); v += q * markAt(key, t); }
     const hlUsd = hlExact ? hlAt(t) : null;
     if (hlUsd != null) v += hlUsd;
     else for (const [wid, s] of Object.entries(hlSeries)) {
@@ -624,9 +605,12 @@ const filledT = new Set(); // chart points that fill a hole of the measured seri
   state.day0 = day0;
 }
 // ------------------------------------------------------------------ PnL by token and daily breakdown
-const positions = tokenPositions(events, H);
+// every balance, not only the valued ones (H): a token that lost its price or went to almost zero is still a position,
+// with its loss, and not a closed one with a result of 0
+const held = holdings.map((h) => ({ ...h, val: h.qty * (PX[h.key]?.px || 0), unpriced: unpriced.has(h.key) }));
+const positions = tokenPositions(events, held);
 const posOf = Object.fromEntries(positions.map((p) => [p.g, p]));
-const dailyBreak = dailyBreakdown({ events, holdings: H, day0: DAY0, now, perpFills, funding, perpMarks: (coin, T) => pxAt('perp|' + coin, T), openPerps, pnlTotal: null, entryCosts });
+const dailyBreak = dailyBreakdown({ events, holdings: held, day0: DAY0, now, perpFills, funding, perpMarks: (coin, T) => pxAt('perp|' + coin, T), openPerps, pnlTotal: null, entryCosts });
 
 // ------------------------------------------------------------------ one NAV path for everything
 // The day-by-day attribution (token quantities × prices, perps) and the NAV series (a snapshot every run, plus a
@@ -704,7 +688,7 @@ const dayEnds = (() => {
   }
   if (filledT.size) log(`Gráfico: ${filledT.size} punto(s) reconstruidos donde faltaban lecturas`);
 }
-{ const lb = dailyBreak[dayEnds[dayEnds.length - 1]?.d]; if (lb && Math.abs(lb.ajuste) > 25) log(`Desglose diario: ${round(lb.ajuste, 2)} USD de hoy sin atribuir a un activo (revisar si falta un movimiento)`); }
+{ const lb = dailyBreak[dayEnds[dayEnds.length - 1]?.d]; if (lb && Math.abs(lb.ajuste) > 25) log('Desglose diario: hay un resultado de hoy sin atribuir a un activo (revisar si falta un movimiento)'); }
 const series = state.series.map(([t, v]) => [t, v, round(aportesUntil(t), 2)]);
 const navAt = (t) => { let v = null; for (const [ts, y] of series) { if (ts <= t) v = y; else break; } return v; };
 const perf = (ms) => { const t = now - ms, v0 = navAt(t); if (v0 == null) return null; const fl = flows.filter((f) => f.t > t).reduce((a, f) => a + f.usd, 0); const d = NAV - v0 - fl; return { usd: round(d, 2), pct: v0 > 0 ? round(d / v0 * 100, 3) : null }; };
@@ -789,6 +773,17 @@ const perfOut = (() => {
   };
 })();
 const tokensTotal = positions.reduce((a, p) => a + p.total, 0);
+// what bridges cost and what protocols gave back, by name; the rest of the result, if any, is shown as not explained
+const bridgesTotal = Object.values(dailyBreak).reduce((a, b) => a + b.puentes + b.proto, 0), variosTotal = Object.values(dailyBreak).reduce((a, b) => a + b.varios, 0);
+// what the fund bought or moved and nobody prices: said on the page, with what it cost
+const unpricedCost = {}; // net -> USD
+for (const k of unpriced) {
+  const t = TOK[k]; if (!t || !events.some((e) => !e.ignored && (e.type === 'swap' || e.internal || e.capital) && e.ins.some(([x]) => x === k))) continue;
+  const qty = holdings.filter((h) => h.key === k).reduce((a, h) => a + h.qty, 0), cost = qty * (isStableGroup(t.group) ? 1 : posOf[t.group]?.avgCost || 0);
+  if (cost < 1) continue;
+  unpricedCost[t.net] = (unpricedCost[t.net] || 0) + cost;
+  warnings.push(`${t.sym} en ${t.net} no tiene precio en ninguna fuente: cuenta como 0 en el NAV (costó ${round(cost, 2)} USD).`); // not logged: the log is public
+}
 
 // ------------------------------------------------------------------ tokens (aggregated by symbol group)
 const BLOCK_STOCK = /xstock|tokenized stock|stock token|ondo global markets|\(ondo tokenized\)|backed .* stock/i;
@@ -908,7 +903,7 @@ function capitalRoute() {
   for (const tr of tranches) if (tr.estado === 'recibido' && tr.llegoBlofin) steps.push({ t: tr.fecha + 1, kind: 'deposito-blofin', to: 'BloFin', usd: tr.llegoBlofin, legs: [['USDT', tr.llegoBlofin]], tramo: tr.n });
   for (const i of events.filter((x) => x.pairOut).sort((a, b) => a.t - b.t)) {
     const o = i.pairOut;
-    steps.push({ t: o.t, kind: 'puente', from: o.net, to: i.net, usdOut: round((i.pairUsd ?? o.usd) || 0, 2), usdIn: round(i.usd || 0, 2), cost: round((i.usd || 0) - ((i.pairUsd ?? o.usd) || 0), 2), outLegs: o.outs.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), inLegs: i.ins.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), txOut: txUrl(o), txIn: txUrl(i), tIn: i.t });
+    steps.push({ t: o.t, kind: 'puente', from: o.net, to: i.net, usdOut: round((i.pairUsd ?? o.usd) || 0, 2), usdIn: round(i.usd || 0, 2), cost: round(bridgeResult(i)?.usd ?? (i.usd || 0) - ((i.pairUsd ?? o.usd) || 0), 2), outLegs: o.outs.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), inLegs: i.ins.map(([k, q]) => [TOK[k]?.group || '?', round(q, 6)]), txOut: txUrl(o), txIn: txUrl(i), tIn: i.t });
   }
   return steps.sort((a, b) => a.t - b.t);
 }
@@ -923,13 +918,13 @@ const data = {
   nav: NAV, byBlock, aportes: APORTES, pnl: NAV - APORTES,
   d24: perf(864e5), d7: perf(7 * 864e5),
   perpStats: { realized, unreal, fees: perpFees, funding: fundingTotal, closedPnl: perpClosedPnl, wins: winners, closedCount: fullClosed.length },
-  pnlSplit: { perps: perpsTotal, tokens: tokensTotal, otros: NAV - APORTES - perpsTotal - tokensTotal },
+  pnlSplit: { perps: perpsTotal, tokens: tokensTotal, otros: NAV - APORTES - perpsTotal - tokensTotal, puentes: bridgesTotal, varios: variosTotal, sinExplicar: NAV - APORTES - perpsTotal - tokensTotal - bridgesTotal - variosTotal },
   capitalBruto: tranches.filter((t) => t.estado === 'recibido').reduce((a, t) => a + t.bruto, 0) + flows.filter((f) => !f.tramo).reduce((a, f) => a + f.usd, 0),
   costosEntrada: tranches.reduce((a, t) => a + (t.costosEntrada || 0), 0),
   capital: CAPITAL ? { objetivo: +CAPITAL.objetivo || null, tramos: tranches, ruta: capitalRoute() } : null,
   positions: positionsOut, dailyBreak,
   // realized only, per day: closed perps (net of fees and funding) + spot sales at their average cost + gas + bridges
-  realizedDaily: Object.fromEntries(Object.keys(dailyBreak).map((d) => { const tk = positions.byDay[d] || {}; const v = (dailyBreak[d].perps.realized || 0) + (dailyBreak[d].perps.funding || 0) + Object.values(tk).reduce((a, x) => a + x, 0) + (dailyBreak[d].puentes || 0); return [d, { total: round(v, 2), perps: round((dailyBreak[d].perps.realized || 0) + (dailyBreak[d].perps.funding || 0), 2), tokens: Object.fromEntries(Object.entries(tk).filter(([, x]) => Math.abs(x) >= 0.5).map(([g, x]) => [g, round(x, 2)])), otros: dailyBreak[d].puentes || 0 }]; })), perf: perfOut, risk: { ...riskOut, alerts: [] }, // no alerts on the page
+  realizedDaily: Object.fromEntries(Object.keys(dailyBreak).map((d) => { const tk = positions.byDay[d] || {}; const v = (dailyBreak[d].perps.realized || 0) + (dailyBreak[d].perps.funding || 0) + Object.values(tk).reduce((a, x) => a + x, 0) + dailyBreak[d].puentes + dailyBreak[d].varios; return [d, { total: round(v, 2), perps: round((dailyBreak[d].perps.realized || 0) + (dailyBreak[d].perps.funding || 0), 2), tokens: Object.fromEntries(Object.entries(tk).filter(([, x]) => Math.abs(x) >= 0.5).map(([g, x]) => [g, round(x, 2)])), otros: round(dailyBreak[d].puentes + dailyBreak[d].varios, 2) }]; })), perf: perfOut, risk: { ...riskOut, alerts: [] }, // no alerts on the page
   tokens, perpAccounts, openPerps, closedPerps: closed.slice(0, 500),
   txs, series, daily, flows: flows.map((f) => ({ ...f, usd: round(f.usd, 2) })), seriesAudit: state.audit, priceSources: [...keysNeeded].filter((k) => TOK[k] && (events.some((e) => [...e.ins, ...e.outs].some(([x]) => x === k)))).map((k) => ({ ...historyInfo(k), memo: state.pools[k] || null })),
   nets: Object.values(nets).map((n) => ({ net: n.net, val: n.val, tokens: [...n.tokens], perps: !!n.perps })).sort((a, b) => b.val - a.val),
@@ -945,7 +940,7 @@ const data = {
   // realized = closed rows + what open positions without a partial-close row already paid (opening fees, funding)
   const rows = closed.reduce((a, p) => a + p.net, 0) + Object.values(openSince).reduce((a, o) => a + (o.notInRows || 0), 0);
   if (!near(rows, realized, 2)) findings.push({ id: 'perps-filas', level: 'aviso', msg: 'Las filas de perps cerradas no suman el PnL realizado.' });
-  if (Math.abs(data.pnlSplit.otros) > Math.max(200, 0.01 * APORTES)) findings.push({ id: 'resultado-sin-clasificar', level: 'aviso', msg: 'Una parte grande del resultado no se explica por tokens ni perps.' });
+  if (Math.abs(data.pnlSplit.sinExplicar) > Math.max(200, 0.01 * APORTES)) findings.push({ id: 'resultado-sin-clasificar', level: 'aviso', msg: 'Una parte grande del resultado no se explica por tokens ni perps.' });
   // each closed perp row must explain itself: (exit − entry) × size = gross result
   if (closed.some((p) => p.size > 0 && Math.abs((p.side === 'short' ? p.entry - p.exit : p.exit - p.entry) * p.size - p.gross) > Math.max(1, 0.01 * Math.abs(p.gross)))) findings.push({ id: 'perps-fila-inconsistente', level: 'aviso', msg: 'Una posición cerrada muestra entrada, salida y tamaño que no dan su resultado.' });
   // the days must add up to the total result, and the chart must pass through every day end shown in the calendar
@@ -966,6 +961,7 @@ const data = {
   const since = (prevPoint?.[0] ?? 0) - 3600e3;
   const soldOut = (k) => PX[k]?.px > 0 && events.some((e) => e.t >= since && !e.ignored && e.outs?.some(([ok]) => ok === k));
   for (const [k, v] of Object.entries(state.valued || {})) if (v >= 50 && !nowValued.has(k) && holdings.some((h) => h.key === k && h.qty > 0) && !soldOut(k)) findings.push({ id: `sin-precio:${TOK[k]?.net || '?'}`, level: 'grave', msg: `Un token con saldo (${TOK[k]?.sym || '?'}) se quedó sin precio en ${TOK[k]?.net || '?'}.` });
+  for (const [net, cost] of Object.entries(unpricedCost)) if (cost >= 50 && !findings.some((f) => f.id === `sin-precio:${net}`)) findings.push({ id: `comprado-sin-precio:${net}`, level: 'aviso', msg: `El fondo tiene en ${net} un token que ninguna fuente valúa: cuenta como 0 en el NAV.` });
   state.valued = Object.fromEntries(H.filter((h) => h.val >= 50).map((h) => [h.key, round(h.val, 2)]));
   // sudden jump of the result between two runs (a glitch looks like this; a real move persists): hold once
   if (prevPoint && now - prevPoint[0] < 2 * 3600e3) {
@@ -1004,7 +1000,7 @@ const seen = new Set();
 // only repeat the same problem (the internal checks, days vs total and the chart, still run).
 const fromNav = new Set(['salto-resultado', 'ajuste-dia', 'resultado-sin-clasificar']);
 const checked = findings.filter((f) => {
-  const net = /^(token-sin-compra|salida-no-rastreada|entrada-no-rastreada|sin-precio|retiro|protocolo):(.+)$/.exec(f.id)?.[2];
+  const net = /^(token-sin-compra|salida-no-rastreada|entrada-no-rastreada|sin-precio|comprado-sin-precio|retiro|protocolo):(.+)$/.exec(f.id)?.[2];
   if (net && failedNets.has(net)) return false;
   if (balanceFail.length && fromNav.has(f.id)) return false;
   if (seen.has(f.id)) return false;
@@ -1023,7 +1019,7 @@ fs.mkdirSync(OUT_DIR, { recursive: true });
 fs.writeFileSync(`${OUT_DIR}/data.json`, JSON.stringify(await encryptJSON(data, PASSWORD)));
 fs.writeFileSync(STATE_FILE, JSON.stringify(await encryptJSON(state, PASSWORD)));
 // Plain-text debug copy: local only, never inside the repository and never on CI.
-if (process.env.DEBUG_PLAIN && !process.env.CI && !process.env.GITHUB_ACTIONS && !new URL('file://' + process.env.DEBUG_PLAIN).pathname.startsWith(process.cwd())) fs.writeFileSync(process.env.DEBUG_PLAIN, JSON.stringify({ recon: globalThis.__reconDebug, data, events: events.map(({ pairIn, pairOut, ...e }) => ({ ...e, ins: e.ins.map(([k, q]) => [k, q]), outs: e.outs })) }, null, 1));
+if (process.env.DEBUG_PLAIN && !process.env.CI && !process.env.GITHUB_ACTIONS && !new URL('file://' + process.env.DEBUG_PLAIN).pathname.startsWith(process.cwd())) fs.writeFileSync(process.env.DEBUG_PLAIN, JSON.stringify({ recon: globalThis.__reconDebug, data, events: events.map(({ pairIns, pairOut, ...e }) => ({ ...e, ins: e.ins.map(([k, q]) => [k, q]), outs: e.outs })) }, null, 1));
 log('Tiempo por fuente:');
 for (const x of timings) log(`  ${x.name.padEnd(28)} ${(x.ms / 1000).toFixed(1).padStart(6)} s  ${String(x.req).padStart(5)} pedidos`);
 if (Object.keys(rateLimited).length) log('Respuestas 429 (se reintentó con espera): ' + Object.entries(rateLimited).map(([h, n]) => `${h} ${n}`).join(', '));

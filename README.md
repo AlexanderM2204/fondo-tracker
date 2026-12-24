@@ -21,8 +21,11 @@ Tracker de solo lectura del portfolio del fondo. Un proceso de GitHub Actions le
   }
   ```
 - `docs/index.html`: la página (GitHub Pages).
+- `tests/`: operaciones inventadas con resultado conocido. `node --test "tests/*.test.mjs"` prueba los números y `node tests/page.mjs` la página a ancho de celular. No usan datos reales ni internet.
 
 ## Cómo se calcula
-- **NAV**: saldos de todas las redes + valor de las cuentas de perps (incluye staking y vaults). Se ignoran tokens sin precio confiable o con valor menor a USD 1.
+- **NAV**: saldos de todas las redes + valor de las cuentas de perps (incluye staking y vaults). Se ignoran tokens sin precio confiable o con valor menor a USD 1. Si el fondo compró un token que ninguna fuente valúa, cuenta como 0 y la página lo muestra como "Sin precio", con lo que costó.
+- **PnL por token**: costo promedio ponderado; una venta realiza contra ese promedio y no lo cambia. Un puente que llega como otro activo es una venta por lo que llegó; si llega el mismo token es un pase, y lo que se quedó el puente va a "Puentes". Un retiro o un depósito en un protocolo realiza al precio del momento. El gas cuenta siempre, también el de aprobaciones y transacciones fallidas.
+- **Control de la suma**: tokens + perps + puentes y protocolos + recompensas y entradas sin identificar = NAV − aportes. Lo que no cierre se muestra aparte como "Sin explicar".
 - **Aportes netos**: entradas menos salidas desde/hacia direcciones fuera del fondo. Los pases entre las wallets o redes del propio fondo (puentes) se detectan emparejando una salida y una entrada de valor parecido dentro de 48 h y no cuentan.
 - **Historial**: Hyperliquid por API; Solana por RPC; redes EVM por Blockscout cuando responde, si no por logs de RPC y, en Base, HyperEVM y Elysium, recorriendo el saldo nativo con RPC de archivo. Base y BSC no tienen una API pública gratuita de historial: ahí se muestran saldos, y los movimientos nativos se infieren.
