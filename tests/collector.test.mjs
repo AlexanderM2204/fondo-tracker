@@ -71,6 +71,20 @@ test('estado guardado por la versión anterior: se repara solo, y el gas que fal
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
+test('funding que Hyperliquid ahora devuelve agrupado por día: se cuenta una vez y ningún control avisa', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'fondo-')), file = path.join(d, 'state.enc.json');
+  try {
+    const first = await runCollector(d, { FRESH_START: '1' });
+    // the state of 24/12: the payment by hour, and the same one again as the total of its day
+    const S = await decryptJSON(JSON.parse(fs.readFileSync(file, 'utf8')), PASSWORD), [f] = Object.values(S.hl.hl.funding), t = Math.floor(f.t / 864e5) * 864e5;
+    S.hl.hl.funding[`${t}|${f.coin}`] = { t, coin: f.coin, usdc: f.usdc, szi: f.szi }; S.hl.hl.whole = { fills: 1, funding: 1, ledger: 1 };
+    fs.writeFileSync(file, JSON.stringify(await encryptJSON(S, PASSWORD)));
+    const r = await runCollector(d, { FAKE_DAILY: '1' });
+    near(r.data.perpStats.funding, -4, 'funding'); assert.deepEqual(r.data.pnlSplit, first.data.pnlSplit); assert.deepEqual(r.data.daily, first.data.daily);
+    assert.doesNotMatch(r.log, /perps-filas/);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
 test('entrada de una dirección desconocida: no es un aporte, y el monto no sale en el log público', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'fondo-'));
   try {

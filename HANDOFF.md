@@ -2,7 +2,7 @@
 
 Lo que sigue vigente del traspaso inicial. Cómo trabajar en el repo está en `CLAUDE.md`; los archivos y los cálculos, en `README.md`.
 
-- **Hyperliquid**: API pública. Las cuentas "unified" descuentan el `hold` de USDC (es el margen de perps, ya incluido en `accountValue`).
+- **Hyperliquid**: API pública. Las cuentas "unified" descuentan el `hold` de USDC (es el margen de perps, ya incluido en `accountValue`). El funding de más de unos 8 días viene agrupado: una fila por día y mercado, con fecha 00:00 UTC de ese día, la suma del día y `nSamples` pagos; los más nuevos vienen de a uno.
 - **Ethereum, Base, Arbitrum, Robinhood Chain**: Blockscout cuando responde (a veces lo frena Cloudflare). Si no, RPC públicos: saldos por Multicall3 sobre la lista de tokens de CoinGecko, e historial por logs de `Transfer` (Arbitrum y Robinhood, de a 30.000 bloques) o recorriendo los saldos con un nodo de archivo (Ethereum y Base).
 - **HyperEVM y Elysium**: logs + recorrido del saldo nativo con RPC de archivo (los swaps en Elysium se pagan en HYPE nativo, que no deja logs). Explorador de Elysium: `https://elysium.kinetiq.xyz` (detrás de un checkpoint para bots; funciona en el navegador).
 - **BSC**: sin historial público gratis; saldos, y lo que se ve recorriéndolos con un nodo de archivo.

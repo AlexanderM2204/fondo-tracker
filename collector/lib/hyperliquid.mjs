@@ -23,6 +23,22 @@ function regSpot(name) {
 // one order fills many times in a millisecond, so a page can end in the middle of one. Repeats are dropped by their id.
 const nextStart = (start, maxT) => (maxT > start ? maxT : start + 1);
 
+// Hyperliquid returns the funding of about the last 8 days payment by payment, and the older one as one row per day and
+// market: dated at 00:00 UTC of that day, with the day's sum and how many payments it holds (n). A day already saved
+// payment by payment keeps those, which say when each one was paid; from the day's row only what is missing is added,
+// at the time the position was opened if it was opened that day.
+export function fundingOnce(rows, fills) {
+  const D = 864e5, byHour = {}, dayOf = (f) => `${f.coin}|${Math.floor(f.t / D)}`, out = [];
+  for (const f of rows) if (!f.n) { const h = (byHour[dayOf(f)] ||= { usdc: 0, n: 0 }); h.usdc += f.usdc; h.n++; out.push(f); }
+  for (const f of rows) if (f.n) {
+    const h = byHour[dayOf(f)] || { usdc: 0, n: 0 };
+    if (h.n >= f.n) continue;
+    const first = fills.find((x) => x.coin === f.coin && x.t >= f.t && x.t < f.t + D);
+    out.push({ ...f, t: first?.start === 0 ? first.t : f.t, usdc: f.usdc - h.usdc, n: f.n - h.n });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
 async function paged(type, user, startTime, extra = {}) {
   const all = []; let start = startTime;
   for (let i = 0; i < 40; i++) {
@@ -144,11 +160,12 @@ export async function hyperliquidWallet(w, st, fundAddrs) {
     log(`Hyperliquid ${w.id}: ${Object.keys(S.fills).length} fills (${n} leídos)`);
   } catch (e) { warn('Hyperliquid fills: ' + e.message); }
   try {
-    for (const x of await paged('userFunding', w.address, whole.funding && S.lastFunding ? S.lastFunding - 60e3 : 0)) {
-      const d = x.delta; S.funding[`${x.time}|${d.coin}`] = { t: x.time, coin: d.coin, usdc: +d.usdc, szi: +d.szi };
+    // 2: on 24/12 the full reading saved the rows by day without marking them, and they were added on top of the payments
+    for (const x of await paged('userFunding', w.address, whole.funding === 2 && S.lastFunding ? S.lastFunding - 60e3 : 0)) {
+      const d = x.delta; S.funding[`${x.time}|${d.coin}`] = { t: x.time, coin: d.coin, usdc: +d.usdc, szi: +d.szi, ...(d.nSamples ? { n: d.nSamples } : {}) };
       S.lastFunding = Math.max(S.lastFunding, x.time);
     }
-    whole.funding = 1;
+    whole.funding = 2;
   } catch (e) { warn('Hyperliquid funding: ' + e.message); }
   try {
     for (const x of await paged('userNonFundingLedgerUpdates', w.address, whole.ledger && S.lastLedger ? S.lastLedger - 60e3 : 0)) {
@@ -212,7 +229,7 @@ export async function hyperliquidWallet(w, st, fundAddrs) {
       default: break; // accountClassTransfer, cStakingTransfer, vault moves: internal to the account
     }
   }
-  out.funding = Object.values(S.funding).map((f) => ({ ...f, wallet: w.id })).sort((a, b) => a.t - b.t);
+  out.funding = fundingOnce(Object.values(S.funding), fills).map((f) => ({ ...f, wallet: w.id }));
   out.fills = fills.map((f) => ({ ...f, wallet: w.id }));
   out.unified = unified;
   return out;

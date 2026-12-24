@@ -77,3 +77,37 @@ test('lectura por páginas: no pierde pagos ni operaciones del mismo instante', 
     assert.equal(out.funding.length, 1100); assert.equal(out.fills.length, 2500);
   } finally { globalThis.fetch = real; globalThis.setTimeout = realTimeout; }
 });
+
+test('funding viejo agrupado por día: no se suma encima de los pagos por hora que ya estaban', async () => {
+  // Hyperliquid returns the payments of the last days one by one and the older ones as one row per day and market, dated
+  // at 00:00 UTC of that day. A long held for 14 days, from day 0 at 05:00; −1 every hour; the first 10 days come grouped.
+  const D = 864e5, H = 3600e3, d0 = Date.parse('2026-12-01T00:00:00Z'), open = d0 + 5 * H - 30 * 60e3, cut = d0 + 10 * D;
+  const hours = Array.from({ length: 14 * 24 - 5 }, (_, i) => d0 + (5 + i) * H + 40), total = -hours.length;
+  const row = (time, usdc, nSamples) => ({ time, hash: '0x', delta: { type: 'funding', coin: 'BTC', usdc: String(usdc), szi: '1', nSamples } });
+  const grouped = Array.from({ length: 10 }, (_, i) => { const n = hours.filter((t) => Math.floor((t - d0) / D) === i).length; return row(d0 + i * D, -n, n); });
+  const all = [...grouped, ...hours.filter((t) => t >= cut).map((t) => row(t, -1, null))];
+  const fills = [{ time: open, coin: 'BTC', px: '100', sz: '1', side: 'B', startPosition: '0', dir: 'Open Long', closedPnl: '0', fee: '0', feeToken: 'USDC', tid: 1, oid: 1, hash: '0x' }, { time: d0 + 14 * D, coin: 'BTC', px: '100', sz: '1', side: 'A', startPosition: '1', dir: 'Close Long', closedPnl: '0', fee: '0', feeToken: 'USDC', tid: 2, oid: 2, hash: '0x' }];
+  const saved = (ts) => Object.fromEntries(ts.map((t) => [`${t}|BTC`, { t, coin: 'BTC', usdc: -1, szi: 1 }]));
+  const state = (funding, whole) => ({ w: { fills: {}, funding, ledger: {}, lastFill: 0, lastFunding: Math.max(...hours), lastLedger: 0, lev: {}, ...(whole ? { whole } : {}) } });
+  const doubled = Object.fromEntries(grouped.map((x) => [`${x.time}|BTC`, { t: x.time, coin: 'BTC', usdc: +x.delta.usdc, szi: 1 }]));
+  const cases = {
+    'primera lectura': {},
+    'estado de la versión vieja': state(saved(hours)),
+    'estado del 24/12, ya sumado dos veces': state({ ...saved(hours), ...doubled }, { fills: 1, funding: 1, ledger: 1 }),
+    'faltaban dos pagos viejos': state(saved(hours.filter((_, i) => i !== 30 && i !== 100))),
+  };
+  const real = globalThis.fetch, realTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (f, _ms, ...a) => realTimeout(f, 0, ...a);
+  globalThis.fetch = async (_u, o) => {
+    const b = JSON.parse(o.body), from = (l) => l.filter((x) => x.time >= b.startTime).slice(0, 500);
+    const r = { userFunding: () => from(all), userFillsByTime: () => from(fills), perpDexs: () => [null], clearinghouseState: () => ({}), spotClearinghouseState: () => ({}), delegatorSummary: () => ({}), userAbstraction: () => 'default' }[b.type];
+    return new Response(JSON.stringify(r ? r() : []));
+  };
+  try {
+    for (const [name, st] of Object.entries(cases)) for (const run of [1, 2]) {
+      const out = await hyperliquidWallet({ id: 'w', address: '0x' + 'a'.repeat(40) }, st, new Set());
+      near(out.funding.reduce((a, f) => a + f.usdc, 0), total, `${name}, corrida ${run}: funding total`);
+      near(closedPositions(out.fills, out.funding, {}).closed[0].net, total, `${name}, corrida ${run}: fila cerrada`);
+    }
+  } finally { globalThis.fetch = real; globalThis.setTimeout = realTimeout; }
+});

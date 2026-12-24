@@ -26,7 +26,8 @@ function hyperliquid(b) {
     case 'clearinghouseState': return json(mine ? { marginSummary: { accountValue: String(HL_FACTS.accountValue) }, assetPositions: [{ position: HL_FACTS.position }] } : { marginSummary: { accountValue: '0' }, assetPositions: [] });
     case 'spotClearinghouseState': return json({ balances: [] });
     case 'userFillsByTime': return json(mine ? HL_FACTS.fills.filter((x) => x.time >= b.startTime) : []);
-    case 'userFunding': return json(mine ? HL_FACTS.funding.filter((x) => x.time >= b.startTime) : []);
+    // FAKE_DAILY: the payments come grouped by day, as Hyperliquid returns the ones older than about 8 days
+    case 'userFunding': return json(mine ? HL_FACTS.funding.map((x) => (process.env.FAKE_DAILY ? { ...x, time: Math.floor(x.time / 864e5) * 864e5, delta: { ...x.delta, nSamples: 1 } } : x)).filter((x) => x.time >= b.startTime) : []);
     case 'userNonFundingLedgerUpdates': return json(mine && HL_FACTS.deposit.t >= b.startTime ? [{ time: HL_FACTS.deposit.t, hash: '0x' + '9'.repeat(64), delta: { type: 'deposit', usdc: String(HL_FACTS.deposit.usd) } }] : []);
     case 'candleSnapshot': { const f = { BTC: btcPx, ETH: () => ETH_PX }[b.req.coin]; return json(f ? candles(f, b.req.startTime, b.req.endTime).map(([t, c]) => ({ t, c: String(c) })) : []); }
     case 'delegatorSummary': case 'activeAssetData': return json({});
