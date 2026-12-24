@@ -248,7 +248,7 @@ td a.ext{color:var(--fg-3);text-decoration:none;font-size:12px}
 .sumline b{font-family:var(--mono);font-weight:500}
 @media (max-width:640px){.pb{grid-template-columns:minmax(0,1fr) 84px 62px}.pb .pbt{display:none}}
 @media (max-width:480px){.cal{gap:3px}.cell{padding:6px 3px 7px}.cell .v{font-size:10.5px;letter-spacing:-.04em}.kpi .val{font-size:clamp(15px,4.9vw,19px)}.kpi.hero .val{font-size:25px}.br{grid-template-columns:22px 92px 1fr 78px}.ar{grid-template-columns:28px minmax(0,1fr) auto}.ar .pc{display:none}.search{width:100%}}
-@media (max-width:350px){.cell{padding:6px 2px 7px}.cell .v{font-size:9.5px;letter-spacing:-.06em}}
+@media (max-width:350px){.kpi .val{white-space:normal}.cell{padding:6px 2px 7px}.cell .v{font-size:9.5px;letter-spacing:-.06em}}
 /* ---- iPad / tablets and touch screens ---- */
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{-webkit-tap-highlight-color:transparent}
@@ -496,10 +496,12 @@ function renderKpis(){
   const k=[
     {cls:'hero',lbl:'NAV · valor del fondo',val:usd(NAV),sub:(()=>{const t=D.perf?.today; return t?`<span class="${cls(t.usd)}">${sgn(t.usd)} (${t.pct!=null?sgn(t.pct,2,'%'):'—'})</span> hoy`:''})()},
     {lbl:'Rendimiento',val:D.aportes>0?`<span class="${cls(D.pnl)}">${sgn(D.pnl/D.aportes*100,1,'%')}</span>`:'—',sub:`<span class="${cls(D.pnl)}">${sgn(D.pnl)}</span> sobre ${usd(D.aportes)} invertidos`+(D.pnlSplit?` · tokens <span class="${cls(D.pnlSplit.tokens)}">${sgn(D.pnlSplit.tokens)}</span> · perps <span class="${cls(D.pnlSplit.perps)}">${sgn(D.pnlSplit.perps)}</span>`:'')},
-    (()=>{const b=D.perf?.bench?.SP500, tb=D.perf?.umbral; if(!b) return {lbl:'Si hubiera ido al S&P 500',val:'—',sub:''};
-      const diff=D.pnl-b.usd, lado=Math.abs(diff)<1?'igual que el S&P':diff>0?`<span class="up">${usd(Math.abs(diff))}</span> más que el S&P`:`<span class="down">${usd(Math.abs(diff))}</span> menos que el S&P`;
-      return {lbl:'Si hubiera ido al S&P 500',val:`<span class="${cls(b.usd)}">${sgn(b.usd)}</span> <span class="muted" style="font-size:.55em">(${sgn(b.pct,1,'%')})</span>`,
-        sub:`Lo que habría ganado el mismo capital, con las mismas fechas de entrada. El fondo lleva ${lado}${tb?` · bonos del Tesoro <span class="${cls(tb.usd)}">${sgn(tb.usd)}</span>`:''}`}})(),
+    (()=>{const b=D.perf?.bench?.SP500, tb=D.perf?.umbral;
+      // each reference with its own comparison: next to "más que el S&P", the Treasury figure read as if the fund beat it too
+      const vs=(x,n)=>{const d=D.pnl-x; return Math.abs(d)<1?`igual que ${n}`:`<span class="${cls(d)}">${usd(Math.abs(d))} ${d>0?'más':'menos'}</span> que ${n}`};
+      const v=[b&&vs(b.usd,'el S&P'), tb&&`${vs(tb.usd,'los bonos del Tesoro')} (<span class="${cls(tb.usd)}">${sgn(tb.usd)}</span>)`].filter(Boolean);
+      return {lbl:'Si hubiera ido al S&P 500',val:b?`<span class="${cls(b.usd)}">${sgn(b.usd)}</span> <span class="muted" style="font-size:.55em">(${sgn(b.pct,1,'%')})</span>`:'—',
+        sub:v.length?`Con el mismo capital y las mismas fechas de entrada, el fondo lleva ${v.join(' y ')}`:''}})(),
     {lbl:'Capital aportado',val:usd(D.capitalBruto??D.aportes),sub:D.capital?`${D.capital.tramos.filter(t=>t.estado==='recibido').length} de ${D.capital.tramos.length} tramos${D.costosEntrada>=1?` · costos de entrada <span class="muted">${sgn(-D.costosEntrada)}</span> · llegó al mercado ${usd(D.aportes)}`:''}`:''},
   ];
   document.getElementById('kpis').innerHTML=k.map(x=>`<div class="kpi ${x.cls||''}"><div class="lbl">${x.lbl}</div><div class="val num">${x.val}</div><div class="sub num">${x.sub}</div></div>`).join('');

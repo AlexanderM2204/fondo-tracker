@@ -51,6 +51,15 @@ try {
     const kpi = await text('#kpis');
     has(kpi, 'US$ 13.855', 'NAV'); has(kpi, '+41,4%', 'rendimiento (4.055 / 9.800)'); has(kpi, '+4.055', 'PnL'); has(kpi, 'US$ 10.000', 'capital aportado');
     has(kpi, 'tokens +3.766', 'PnL de tokens'); has(kpi, 'perps +294', 'PnL de perps');
+    // against the market: 9.800 at 4% a year from 2/12 = +19; the made-up S&P has no price, and the Treasury shows anyway
+    has(kpi, 'US$ 4.036 más que los bonos del Tesoro (+19)', 'contra el Tesoro, sin precio del S&P');
+    // a fund that loses can beat the S&P, never the Treasury: each comparison says its own (−3.000 against −3.400 and +80)
+    const versus = async (fund, sp, tb) => { await page.evaluate(([fund, sp, tb]) => { globalThis.__keep ||= [D.pnl, D.perf]; D = { ...D, pnl: fund, perf: { ...D.perf, bench: { ...D.perf.bench, SP500: { usd: sp, pct: sp / 98 } }, umbral: { ...D.perf.umbral, usd: tb } } }; renderKpis(); }, [fund, sp, tb]); return text('#kpis'); };
+    const lost = await versus(-3000, -3400, 80);
+    has(lost, 'US$ 400 más que el S&P', 'fondo en pérdida contra el S&P'); has(lost, 'US$ 3.080 menos que los bonos del Tesoro (+80)', 'fondo en pérdida contra el Tesoro');
+    await fits('contra el mercado'); await cut('contra el mercado'); await page.locator('#kpis').screenshot({ path: path.join(shots, `${width}-mercado.png`) });
+    has(await versus(80.2, 80, 80), 'igual que el S&P', 'mismo resultado');
+    await page.evaluate(() => { D = { ...D, pnl: globalThis.__keep[0], perf: globalThis.__keep[1] }; renderKpis(); });
     const pnl = await text('#pnlBars');
     has(pnl, '+4.190', 'PnL de TOKA'); has(pnl, '−400', 'pérdida del token sin precio'); has(pnl, 'Sin precio', 'token sin precio, dicho'); has(pnl, '−5', 'costo de puentes');
     ok(!pnl.includes('Sin explicar'), `${width}px · nada queda sin explicar`);
