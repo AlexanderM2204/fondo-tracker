@@ -7,6 +7,7 @@
 // Email policy (every email is a failed workflow run, so they must be rare and mean something):
 //  - grave: emailed when it appears (after `notifyAfter` runs if set), then at most every 6 hours while it lasts;
 //  - aviso: emailed only after it has been active for 3 runs in a row (30 minutes), then at most once a day;
+//  - what a network left half read explains by itself (see waitForReading): emailed after 6 runs (an hour);
 //  - a check that comes and goes does not count as new each time: when it was emailed in the last day, it is not
 //    emailed again just because it disappeared for a run and came back.
 import fs from 'node:fs';
@@ -47,6 +48,11 @@ export function settleAlerts(file, prev, findings, now = Date.now()) {
   if (!findings.length) log('Controles: todo en orden');
   return { notify, grave };
 }
+
+// A network with moves still to be read (its public server is slow or down) looks as if balances changed on their own. A
+// grave finding still holds the page, but it fixes itself when the server answers: it is emailed only if it lasts an hour.
+const WAIT = 6, FROM_READING = /^(ajuste-dia|salto-resultado|resultado-sin-clasificar)$|^(?:salida-no-rastreada|entrada-no-rastreada|token-sin-compra|retiro|protocolo):(.+)$/;
+export const waitForReading = (findings, unread) => findings.map((f) => { const m = FROM_READING.exec(f.id); return unread.size && m && (m[1] || unread.has(m[2])) ? { ...f, notifyAfter: Math.max(WAIT, f.notifyAfter || 0) } : f; });
 
 // count of consecutive runs a check has been active (0 if it was not active in the previous run)
 export const activeRuns = (prev, id) => prev.checks?.[id]?.count || 0;

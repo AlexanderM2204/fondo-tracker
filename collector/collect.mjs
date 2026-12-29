@@ -13,7 +13,7 @@ import { groupMeta, MANUAL_TOKENS } from './lib/meta.mjs';
 import { pairMoves } from './lib/pairs.mjs';
 import { tokenPositions, dailyBreakdown, bridgeResult } from './lib/pnl.mjs';
 import { hlPost } from './lib/tokens.mjs';
-import { loadAlerts, settleAlerts, activeRuns } from './lib/checks.mjs';
+import { loadAlerts, settleAlerts, activeRuns, waitForReading } from './lib/checks.mjs';
 
 const PASSWORD = process.env.TRACKER_PASSWORD;
 const WALLETS = JSON.parse(process.env.WALLETS_JSON || '[]');
@@ -104,7 +104,7 @@ for (const w of WALLETS.filter((x) => x.type === 'solana')) {
   try {
     const r = await timed(`Solana · wallet ${w.id}`, () => solanaWallet(w, (state.sol[w.id] ||= {}), state.solMeta));
     holdings.push(...r.holdings); events.push(...r.events);
-    chainSources.Solana = { source: 'rpc', complete: true };
+    chainSources.Solana = { source: 'rpc', complete: true, unread: r.unread };
   } catch (e) { warn(`Solana ${w.label}: ${e.message}`); }
 }
 
@@ -1006,7 +1006,8 @@ const checked = findings.filter((f) => {
   if (seen.has(f.id)) return false;
   seen.add(f.id); return true;
 });
-const verdict = settleAlerts(ALERTS_FILE, prevAlerts, checked, now);
+const unread = new Set(Object.keys(chainSources).filter((n) => chainSources[n].unread));
+const verdict = settleAlerts(ALERTS_FILE, prevAlerts, waitForReading(checked, unread), now);
 const out = (k, v) => process.env.GITHUB_OUTPUT && fs.appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
 out('notify', verdict.notify ? 'true' : 'false');
 if (verdict.grave && !process.env.FORCE_PUBLISH) {

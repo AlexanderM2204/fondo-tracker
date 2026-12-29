@@ -1,11 +1,14 @@
 // Solana: balances (SOL, SPL Token and Token-2022) and history parsed from each transaction's balance changes.
-import { rpc, getJSON, warn, log, historyTimeLeft } from './http.mjs';
+import { rpc, getJSON, warn, log, historyTimeLeft, outOfTime } from './http.mjs';
 import { reg, groupOf, PX, jupiterPrices } from './tokens.mjs';
 
 const RPC = ['https://api.mainnet-beta.solana.com', 'https://solana-rpc.publicnode.com'];
 export const SOL_MINT = 'So11111111111111111111111111111111111111112';
 const PROGRAMS = ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'];
 export const solKey = (mint) => 'Solana|' + mint;
+// Transactions read even when the time for history is over: without the newest ones the balances do not add up and the page
+// is held (29/12: the public RPC took 11 s per request, and two new transactions were left unread run after run).
+const TX_ALWAYS = 20;
 const TX_PER_RUN = parseInt(process.env.SOL_TX_PER_RUN || '250', 10);
 
 export async function jupiterMeta(mints, cache) {
@@ -74,7 +77,8 @@ export async function solanaWallet(w, S, metaCache) {
     for (const [sig, g] of Object.entries(S.sigs)) if (g.unreadable) { delete S.sigs[sig]; if (S.tries) delete S.tries[sig]; if (!pendingSet.has(sig)) { pendingSet.add(sig); S.pending.unshift(sig); } }
     S.retryRound = 1;
   }
-  for (const [acct, st] of Object.entries(S.accounts)) {
+  let failed = false; // some signatures could not be asked for: there may be transactions nobody knows about yet
+  const readSigs = async ([acct, st]) => {
     try {
       // newer than what we already know
       let before, newest = null;
@@ -94,17 +98,21 @@ export async function solanaWallet(w, S, metaCache) {
         for (const x of r || []) if (!x.err) add(x.signature);
         if (!r?.length || r.length < 1000) st.done = true; else st.oldest = r[r.length - 1].signature;
       }
-    } catch (e) { warn('Solana firmas: ' + e.message); }
-  }
+    } catch (e) { failed = true; warn('Solana firmas: ' + e.message); }
+  };
   let parsed = 0;
   const seen = new Set();
-  while (S.pending.length && parsed < TX_PER_RUN && historyTimeLeft()) {
-    const sig = S.pending[0];
+  const parsePending = async () => { const later = new Set(); while (parsed < TX_PER_RUN && (historyTimeLeft() || (parsed < TX_ALWAYS && !outOfTime(60e3)))) {
+    const sig = S.pending.find((x) => !later.has(x)); if (!sig) break;
+    const drop = () => S.pending.splice(S.pending.indexOf(sig), 1);
     try {
       const tx = await getTx(sig);
       parsed++;
-      S.pending.shift();
-      if (!tx || tx.meta?.err) { S.sigs[sig] = { t: (tx?.blockTime || 0) * 1000, ins: [], outs: [], fee: 0 }; continue; }
+      // the server does not have it yet (it is seconds old, or another node answered): asked again later, up to 6 times
+      if (!tx && ((S.tries ||= {})[sig] = (S.tries[sig] || 0) + 1) < 6) { later.add(sig); continue; }
+      drop();
+      if (!tx) { S.sigs[sig] = { t: 0, ins: [], outs: [], fee: 0, unreadable: true }; warn('Solana: no se pudo leer una transacción (el servidor no la tiene)'); continue; }
+      if (tx.meta?.err) { S.sigs[sig] = { t: (tx.blockTime || 0) * 1000, ins: [], outs: [], fee: 0 }; continue; }
       const keys = tx.transaction.message.accountKeys.map((k) => k.pubkey || k);
       const deltas = {}, others = {};
       for (const [list, sign] of [[tx.meta.postTokenBalances, 1], [tx.meta.preTokenBalances, -1]]) {
@@ -137,13 +145,22 @@ export async function solanaWallet(w, S, metaCache) {
       S.sigs[sig] = { t: (tx.blockTime || 0) * 1000, ins, outs, fee, cp, prog };
     } catch (e) {
       if (/429|rate|too many/i.test(e.message)) { warn('Solana: límite de uso del RPC; el resto se procesa en la próxima corrida'); break; }
+      // no answer (cut, timeout, server down) says nothing about the transaction: it stays pending
+      if (!e.rpcError) { warn('Solana: el servidor no contesta; las transacciones que faltan se leen en la próxima corrida'); break; }
       // move the failing one to the back; after 3 failed attempts give up on it (pruned or unreadable on the public RPC)
       S.tries ||= {}; S.tries[sig] = (S.tries[sig] || 0) + 1;
-      const failed = S.pending.shift();
-      if (S.tries[sig] < 3) S.pending.push(failed); else { S.sigs[sig] = { t: 0, ins: [], outs: [], fee: 0, unreadable: true }; warn(`Solana: no se pudo leer una transacción (${e.message.slice(0, 80)})`); }
+      drop();
+      if (S.tries[sig] < 3) S.pending.push(sig); else { S.sigs[sig] = { t: 0, ins: [], outs: [], fee: 0, unreadable: true }; warn(`Solana: no se pudo leer una transacción (${e.message.slice(0, 80)})`); }
       parsed++;
     }
-  }
+  } };
+  // the wallet first, which is in almost every transaction, then its token accounts, 4 at a time (one by one, a slow RPC
+  // took the whole run)
+  const [own, ...rest] = Object.entries(S.accounts);
+  await readSigs(own); await parsePending();
+  await Promise.all(Array.from({ length: 4 }, async () => { while (rest.length) await readSigs(rest.shift()); }));
+  await parsePending();
+  out.unread = failed || S.pending.length > 0;
   log(`Solana ${w.id}: ${parsed} transacciones procesadas, ${S.pending.length} pendientes, ${Object.keys(S.accounts).length} cuentas`);
   if (S.pending.length) warn(`Solana: ${S.pending.length} transacciones antiguas pendientes; se completan en las próximas corridas`);
   await jupiterMeta([...seen], metaCache);
