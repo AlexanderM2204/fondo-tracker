@@ -28,7 +28,7 @@ test('si falta leer una red, la página se frena igual pero el email espera una 
   const found = () => [{ id: 'salida-no-rastreada:Solana', level: 'grave', notifyAfter: 2, msg: '' }, { id: 'retiro:Solana', level: 'aviso', msg: '' }, { id: 'ajuste-dia', level: 'aviso', msg: '' }];
   let t = clock.now;
   const runs = (unread) => { let prev = { checks: {} }; return Array.from({ length: 7 }, () => { const v = settleAlerts(file, prev, waitForReading(found(), new Set(unread)), t += 600e3); prev = JSON.parse(fs.readFileSync(file, 'utf8')); assert.equal(v.grave, true); return v.notify; }); };
-  assert.equal(runs(['Solana']).indexOf(true), 5); // the 6th run
+  assert.deepEqual(runs(['Solana']), [false, false, false, false, false, true, false]); // one email, on the 6th run
   assert.equal(runs([]).indexOf(true), 1); // everything was read: a real problem, emailed on the 2nd run as always
   assert.equal(runs(['Tron']).indexOf(true), 1); // what is missing is on another network
 });
