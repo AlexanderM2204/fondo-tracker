@@ -102,9 +102,11 @@ for (const w of WALLETS.filter((x) => x.type === 'tron')) {
 
 for (const w of WALLETS.filter((x) => x.type === 'solana')) {
   try {
-    const r = await timed(`Solana · wallet ${w.id}`, () => solanaWallet(w, (state.sol[w.id] ||= {}), state.solMeta));
+    const r = await timed(`Solana · wallet ${w.id}`, () => solanaWallet(w, (state.sol[w.id] ||= {}), state.solMeta, new Set(WALLETS.map((x) => x.address))));
     holdings.push(...r.holdings); events.push(...r.events);
     chainSources.Solana = { source: 'rpc', complete: true, unread: r.unread };
+    // readings of the NAV taken while a limit order's tokens were not seen (only when its vault is first recognised)
+    for (const [a, b] of r.hidden) state.hourly = state.hourly.filter(([t]) => t < a || t > b + 12 * 60e3);
   } catch (e) { warn(`Solana ${w.label}: ${e.message}`); }
 }
 

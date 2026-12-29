@@ -2,6 +2,7 @@
 // answers from story.mjs in the format of each real source, sets the clock to the story's date and skips the waits
 // between requests. An address the story does not know is an error, so nothing can reach the real network.
 import { NOW, EVM, HLW, TXS, HL_FACTS, NATIVE, BALANCES, TOKENS, tokaPx, btcPx, ETH_PX } from './story.mjs';
+import { solana, jupiter } from './orders.mjs';
 
 const realNow = Date.now.bind(Date), t0 = realNow();
 Date.now = () => NOW + (realNow() - t0);
@@ -76,6 +77,8 @@ const toka = TOKENS.TOKA.addr;
 globalThis.fetch = async (url, opts = {}) => {
   const u = new URL(String(url)), body = opts.body ? JSON.parse(opts.body) : null, h = u.host, p = u.pathname + u.search;
   if (h === 'api.hyperliquid.xyz') return hyperliquid(body);
+  if (/solana/.test(h)) return json({ jsonrpc: '2.0', id: 1, result: solana(body.method, body.params) });
+  if (h === 'lite-api.jup.ag') return json(jupiter(p));
   if (body?.jsonrpc) return json({ jsonrpc: '2.0', id: 1, result: rpcResult(netOf(h), body.method, body.params) });
   if (/^(eth|base)\.blockscout\.com$/.test(h)) return blockscout(netOf(h), p);
   if (h.endsWith('blockscout.com')) return json({}, 404);

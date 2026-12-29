@@ -35,27 +35,41 @@ async function getTx(sig) {
   }
 }
 
-export async function solanaWallet(w, S, metaCache) {
-  const out = { holdings: [], events: [] };
+// Jupiter limit orders (and DCA): placing one moves the tokens to a vault that Jupiter keeps for this wallet alone, always
+// the same one, and cancelling brings them back in a transaction signed by both. They are still the fund's: the vault is read
+// as one more account of the wallet, so placing or cancelling is not a move, what is inside counts, and a fill is a sale.
+// (29/12: an order was read as a withdrawal and its return as tokens from nowhere.) The vault is known from the first
+// return on: tokens this wallet had sent there, coming back with both signatures. Nobody else signs like that.
+// `own`: the fund's addresses, never taken for a vault (they would be counted twice).
+export async function solanaWallet(w, S, metaCache, own = new Set()) {
+  const out = { holdings: [], events: [], hidden: [] };
   const bal = {}, tokenAccounts = [];
+  S.vaults ||= {};
+  const isOurs = (a) => a === w.address || !!S.vaults[a];
   try { bal[SOL_MINT] = (await rpc(RPC, 'getBalance', [w.address]))?.value / 1e9; } catch (e) { warn('Solana saldo SOL: ' + e.message); }
-  for (const p of PROGRAMS) {
+  const readTokens = async (owner) => { for (const p of PROGRAMS) {
     try {
-      const r = await rpc(RPC, 'getTokenAccountsByOwner', [w.address, { programId: p }, { encoding: 'jsonParsed' }]);
+      const r = await rpc(RPC, 'getTokenAccountsByOwner', [owner, { programId: p }, { encoding: 'jsonParsed' }]);
       for (const a of r?.value || []) { tokenAccounts.push(a.pubkey); const i = a.account.data.parsed.info; const q = parseFloat(i.tokenAmount.uiAmountString || '0'); if (q > 0) bal[i.mint] = (bal[i.mint] || 0) + q; }
     } catch (e) { warn('Solana tokens: ' + e.message); }
-  }
-  const mints = Object.keys(bal);
-  const prices = await jupiterPrices(mints);
+  } };
+  await readTokens(w.address);
+  for (const v of Object.keys(S.vaults)) await readTokens(v);
   metaCache[SOL_MINT] ||= { sym: 'SOL', name: 'Solana', dec: 9, tags: ['verified'], verified: true };
-  await jupiterMeta(mints.filter((m) => prices[m]), metaCache);
-  for (const m of mints) {
-    const t = regMint(m, metaCache[m]);
-    const p = prices[m];
-    // spam filter: Jupiter price and (verified token or >= 5.000 USD liquidity)
-    if (p && (metaCache[m]?.verified || (p.liq ?? 0) >= 5000)) PX[t.key] = { px: p.px, ch: p.ch, src: 'jupiter', liq: p.liq };
-    out.holdings.push({ key: t.key, wallet: w.id, net: 'Solana', qty: bal[m] });
-  }
+  const setHoldings = async () => {
+    out.holdings = [];
+    const mints = Object.keys(bal);
+    const prices = await jupiterPrices(mints);
+    await jupiterMeta(mints.filter((m) => prices[m]), metaCache);
+    for (const m of mints) {
+      const t = regMint(m, metaCache[m]);
+      const p = prices[m];
+      // spam filter: Jupiter price and (verified token or >= 5.000 USD liquidity)
+      if (p && (metaCache[m]?.verified || (p.liq ?? 0) >= 5000)) PX[t.key] = { px: p.px, ch: p.ch, src: 'jupiter', liq: p.liq };
+      out.holdings.push({ key: t.key, wallet: w.id, net: 'Solana', qty: bal[m] });
+    }
+  };
+  await setHoldings();
 
   // ---- history (incremental). Deposits that go straight to a token account do not list the wallet itself,
   // so signatures are read for the wallet AND every token account it owns or owned. Discovery is cheap
@@ -63,7 +77,7 @@ export async function solanaWallet(w, S, metaCache) {
   // most SOL_TX_PER_RUN pending transactions and saves the rest for the next run.
   S.sigs ||= {}; S.pending ||= []; S.accounts ||= {};
   S.accounts[w.address] ||= {};
-  for (const a of tokenAccounts) S.accounts[a] ||= {};
+  for (const a of [...tokenAccounts, ...Object.keys(S.vaults)]) S.accounts[a] ||= {};
   const pendingSet = new Set(S.pending);
   const add = (sig) => { if (!S.sigs[sig] && !pendingSet.has(sig)) { pendingSet.add(sig); S.pending.push(sig); } };
   // transactions given up as unreadable (e.g. a new transaction version the collector did not ask for yet) are retried once per fix
@@ -77,8 +91,12 @@ export async function solanaWallet(w, S, metaCache) {
     for (const [sig, g] of Object.entries(S.sigs)) if (g.unreadable) { delete S.sigs[sig]; if (S.tries) delete S.tries[sig]; if (!pendingSet.has(sig)) { pendingSet.add(sig); S.pending.unshift(sig); } }
     S.retryRound = 1;
   }
+  // tokens that came back from where they had been sent, read before 29/12 without looking at who signed: read again once
+  const sentTo = (g) => g.cp && g.ins.length === 1 && !g.outs.length && Object.values(S.sigs).some((o) => o.cp === g.cp && o.t <= g.t && o.outs.some(([m]) => m === g.ins[0][0]));
+  const again = (sig) => { delete S.sigs[sig]; if (!pendingSet.has(sig)) { pendingSet.add(sig); S.pending.unshift(sig); } };
+  for (const [sig, g] of Object.entries(S.sigs)) if (g.back === undefined && sentTo(g)) again(sig);
   let failed = false; // some signatures could not be asked for: there may be transactions nobody knows about yet
-  const readSigs = async ([acct, st]) => {
+  const readSigs = async ([acct, st], reread) => {
     try {
       // newer than what we already know
       let before, newest = null;
@@ -86,7 +104,7 @@ export async function solanaWallet(w, S, metaCache) {
         const r = await rpc(RPC, 'getSignaturesForAddress', [acct, { limit: 1000, ...(before ? { before } : {}), ...(st.head ? { until: st.head } : {}) }]);
         if (!r?.length) { if (!st.head) st.done = true; break; }
         newest ||= r[0].signature;
-        for (const x of r) if (!x.err) add(x.signature);
+        for (const x of r) if (!x.err) { if (reread && S.sigs[x.signature]) again(x.signature); else add(x.signature); }
         before = r[r.length - 1].signature;
         if (!st.head) st.oldest = before;
         if (r.length < 1000) { if (!st.head) st.done = true; break; }
@@ -114,11 +132,11 @@ export async function solanaWallet(w, S, metaCache) {
       if (!tx) { S.sigs[sig] = { t: 0, ins: [], outs: [], fee: 0, unreadable: true }; warn('Solana: no se pudo leer una transacción (el servidor no la tiene)'); continue; }
       if (tx.meta?.err) { S.sigs[sig] = { t: (tx.blockTime || 0) * 1000, ins: [], outs: [], fee: 0 }; continue; }
       const keys = tx.transaction.message.accountKeys.map((k) => k.pubkey || k);
-      const deltas = {}, others = {};
+      const deltas = {}, others = {}; let order = false;
       for (const [list, sign] of [[tx.meta.postTokenBalances, 1], [tx.meta.preTokenBalances, -1]]) {
         for (const b of list || []) {
           const q = sign * parseFloat(b.uiTokenAmount.uiAmountString || '0');
-          if (b.owner === w.address) { deltas[b.mint] = (deltas[b.mint] || 0) + q; const acct = keys[b.accountIndex]; if (acct && !S.accounts[acct]) S.accounts[acct] = {}; }
+          if (isOurs(b.owner)) { if (b.owner !== w.address) order = true; deltas[b.mint] = (deltas[b.mint] || 0) + q; const acct = keys[b.accountIndex]; if (acct && !S.accounts[acct]) S.accounts[acct] = {}; }
           else { const k = b.mint + '|' + b.owner; others[k] = (others[k] || 0) + q; }
         }
       }
@@ -127,7 +145,8 @@ export async function solanaWallet(w, S, metaCache) {
       if (idx >= 0) {
         let d = (tx.meta.postBalances[idx] - tx.meta.preBalances[idx]) / 1e9;
         if (idx === 0) { fee = tx.meta.fee / 1e9; d += fee; }
-        if (Math.abs(d) > 0.003) {
+        if (order && Math.abs(d + (deltas[SOL_MINT] || 0)) < 0.01) { fee -= d + (deltas[SOL_MINT] || 0); delete deltas[SOL_MINT]; } // what opening the vault's account cost
+        else if (Math.abs(d) > 0.003) {
           deltas[SOL_MINT] = (deltas[SOL_MINT] || 0) + d;
           let best = 0; keys.forEach((k, i) => { if (i === idx) return; const dd = (tx.meta.postBalances[i] - tx.meta.preBalances[i]) / 1e9; if (Math.sign(dd) === -Math.sign(d) && Math.abs(dd) > best) { best = Math.abs(dd); cpSol = k; } });
         }
@@ -142,7 +161,9 @@ export async function solanaWallet(w, S, metaCache) {
       // (a position, a bet, a vault) when no bridge explains it (decided in collect.mjs)
       const BASIC = /^(11111111111111111111111111111111|TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA|TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb|ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL|ComputeBudget111111111111111111111111111111|MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr|Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo)$/;
       const prog = keys[0] === w.address ? (tx.transaction.message.instructions || []).map((i) => i.programId || keys[i.programIdIndex]).find((x) => x && !BASIC.test(x)) || null : null;
-      S.sigs[sig] = { t: (tx.blockTime || 0) * 1000, ins, outs, fee, cp, prog };
+      const signed = (a) => tx.transaction.message.accountKeys.some((k) => k.signer && k.pubkey === a);
+      const back = ins.length === 1 && !outs.length && cp && !own.has(cp) && signed(cp) && signed(w.address) ? cp : null;
+      S.sigs[sig] = { t: (tx.blockTime || 0) * 1000, ins, outs, fee, cp, prog, back, ...(order ? { order } : {}) };
     } catch (e) {
       if (/429|rate|too many/i.test(e.message)) { warn('Solana: límite de uso del RPC; el resto se procesa en la próxima corrida'); break; }
       // no answer (cut, timeout, server down) says nothing about the transaction: it stays pending
@@ -156,10 +177,20 @@ export async function solanaWallet(w, S, metaCache) {
   } };
   // the wallet first, which is in almost every transaction, then its token accounts, 4 at a time (one by one, a slow RPC
   // took the whole run)
-  const [own, ...rest] = Object.entries(S.accounts);
-  await readSigs(own); await parsePending();
+  const [main, ...rest] = Object.entries(S.accounts);
+  await readSigs(main); await parsePending();
   await Promise.all(Array.from({ length: 4 }, async () => { while (rest.length) await readSigs(rest.shift()); }));
   await parsePending();
+  for (const v of new Set(Object.values(S.sigs).filter((g) => g.back && !S.vaults[g.back] && sentTo(g)).map((g) => g.back))) {
+    // what was in the vault until now was missing from the balances: those readings of the NAV are wrong
+    const g = Object.values(S.sigs).filter((x) => x.cp === v), left = {};
+    for (const x of g) { for (const [m, q] of x.outs) left[m] = (left[m] || 0) + q; for (const [m, q] of x.ins) left[m] = (left[m] || 0) - q; }
+    out.hidden.push([Math.min(...g.map((x) => x.t)), Object.values(left).some((q) => q > 1e-6) ? Date.now() : Math.max(...g.map((x) => x.t))]);
+    S.vaults[v] = 1; log('Solana: se reconoció la cuenta de órdenes limit de Jupiter de la wallet');
+    for (const [sig, x] of Object.entries(S.sigs)) if (x.cp === v) again(sig);
+    await readTokens(v); await setHoldings();
+    await readSigs([v, (S.accounts[v] = {})], true); await parsePending();
+  }
   out.unread = failed || S.pending.length > 0;
   log(`Solana ${w.id}: ${parsed} transacciones procesadas, ${S.pending.length} pendientes, ${Object.keys(S.accounts).length} cuentas`);
   if (S.pending.length) warn(`Solana: ${S.pending.length} transacciones antiguas pendientes; se completan en las próximas corridas`);
@@ -167,7 +198,10 @@ export async function solanaWallet(w, S, metaCache) {
   for (const [sig, g] of Object.entries(S.sigs)) {
     if (!g.t) continue;
     const ins = g.ins.map(([m, a]) => [regMint(m, metaCache[m]).key, a]), outs = g.outs.map(([m, a]) => [regMint(m, metaCache[m]).key, a]);
-    if (!ins.length && !outs.length) continue;
+    if (!ins.length && !outs.length) {
+      if (g.order && g.fee) out.events.push({ t: g.t, net: 'Solana', wallet: w.id, type: 'fee', ins, outs, tx: sig, cp: null, feeNative: g.fee, feeKey: solKey(SOL_MINT), label: 'Comisión de red' });
+      continue;
+    }
     // unsolicited airdrops of unverified tokens are spam
     if (!outs.length && g.ins.every(([m]) => m !== SOL_MINT && !metaCache[m]?.verified)) continue;
     const type = ins.length && outs.length ? 'swap' : ins.length ? 'in' : 'out';
