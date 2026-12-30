@@ -156,5 +156,12 @@
     "web": "https://qbit.org",
     "x": "https://x.com/QbitDotOrg",
     "logo": "logos/tokens/WQBT.png?v=1"
+  },
+  "IMAGINE": {
+    "name": "Imagine Game Studio",
+    "cat": "IA · videojuegos",
+    "desc": "Token de Imagine Game Studio, una web para crear videojuegos con inteligencia artificial sin programar: se describe el juego en palabras y queda listo para jugarlo en el navegador, publicarlo o modificar los de otros. Se lanzó en Solana a través de pump.fun. La documentación del proyecto no explica qué uso tiene el token.",
+    "web": "https://imaginestudio.fun",
+    "x": "https://x.com/imaginegamelabs"
   }
 }

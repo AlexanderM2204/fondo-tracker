@@ -11,7 +11,7 @@ Tracker de solo lectura del portfolio del fondo. Un proceso de GitHub Actions le
 ## Archivos
 - `collector/collect.mjs`: arma todo (NAV, tokens, perps, historial, aportes, costo promedio, historial del NAV).
 - `collector/lib/`: fuentes de datos (`hyperliquid.mjs`, `evm.mjs`, `solana.mjs`), precios (`tokens.mjs`) y metadatos de tokens (`meta.mjs`).
-- `collector/tokens-es.json`: nombre, categoría, resumen en español y links de cada token. Tiene prioridad sobre lo automático. Cuando el fondo compra un token nuevo, la página muestra la descripción automática y un aviso hasta que se agregue acá.
+- `collector/tokens-es.json`: nombre, categoría, resumen en español y links de cada token. Tiene prioridad sobre lo automático. Lo escribe una persona o Claude: no se genera solo. Cuando el fondo compra un token nuevo, la página muestra la descripción automática (en inglés, de GeckoTerminal o CoinGecko, si hay) y el log un aviso hasta que se agregue acá.
 - `collector/ajustes.json` (opcional): correcciones manuales. Ejemplo:
   ```json
   {

@@ -92,6 +92,7 @@ globalThis.fetch = async (url, opts = {}) => {
   if (h === 'api.geckoterminal.com') {
     if (p.includes('/pools/0xpool/ohlcv')) return json({ data: { attributes: { ohlcv_list: candles(tokaPx, NOW - 30 * 864e5, NOW).slice(-900).reverse().map(([t, c]) => [t / 1000, c, c, c, c, 1]) } } });
     if (p.includes('/token_price/')) return json({ data: { attributes: { token_prices: {} } } });
+    if (p.endsWith('/networks/solana/tokens/IMGmint/info')) return json({ data: { attributes: { description: 'Make a game without coding.', websites: [] } } });
     if (p.endsWith('/pools?page=1')) return json({ data: [] });
     return json({}, 404);
   }

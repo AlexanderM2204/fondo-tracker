@@ -47,3 +47,8 @@ test('tokens enviados a otra persona: siguen siendo un retiro, y lo que tenga es
   const r = await run(6, { FRESH_START: '1', FAKE_FRIEND: '1' }), S = await decryptJSON(JSON.parse(fs.readFileSync(file, 'utf8')), PASSWORD);
   assert.deepEqual(S.sol.sol.vaults, {}); near(r.data.nav, EXPECT.nav + 800, 'NAV'); assert.ok(r.data.flows.some((f) => f.usd < 0));
 }));
+
+test('token nuevo de Solana sin resumen en español: muestra la descripción automática', inDir(async (run) => {
+  const r = await run(3, { FRESH_START: '1' }), t = r.data.tokens.find((x) => x.sym === 'IMG');
+  assert.equal(t.desc, 'Make a game without coding.'); assert.equal(t.descAuto, true);
+}));

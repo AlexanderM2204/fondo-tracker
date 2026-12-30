@@ -92,8 +92,9 @@ export async function groupMeta(group, keys, cache, missing) {
   const cgId = man.cg || NATIVE_CG[group];
   let cg = null;
   for (const t of ts) {
-    if (!t.addr || !t.gtNet) continue;
-    const gi = await gtTokenInfo(t.gtNet, t.addr, cache);
+    const id = t.addr || (!t.native && t.mint); // Solana tokens have a mint, not an addr: without it they never got a description
+    if (!id || !t.gtNet) continue;
+    const gi = await gtTokenInfo(t.gtNet, id, cache);
     if (gi) { auto = { ...gi, ...Object.fromEntries(Object.entries(auto).filter(([, v]) => v)) }; if (gi.cg && !cgId) cg = await coingeckoCoin(gi.cg, cache); }
     if (t.dsInfo) { auto.logo ||= t.dsInfo.imageUrl; auto.web ||= t.dsInfo.websites?.[0]?.url; auto.x ||= xUrl(t.dsInfo.socials?.find((s) => s.type === 'twitter')?.url); }
     if (auto.logo && auto.web) break;
